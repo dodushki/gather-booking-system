@@ -827,7 +827,7 @@
     if (!stayMap) {
       mapElement.textContent = "";
       stayMap = window.L.map(mapElement, {
-        scrollWheelZoom: true,
+        scrollWheelZoom: false,
         minZoom: 5,
         maxZoom: 12,
         maxBounds: philippinesBounds,
@@ -985,7 +985,7 @@
         entry.append(image, name, location, price, open);
         popup.append(entry);
       });
-      primary.bindPopup(popup);
+      primary.bindPopup(popup, { autoPan: document.body.classList.contains("map-open") });
       primary.getPopup().on("add", (event) => {
         const popupElement = event.target.getElement();
         if (!popupElement) return;
@@ -1686,14 +1686,25 @@
     const layout = $("#stay-results-layout");
     const mapSection = $(".stay-map-section");
     const mapColumn = $("#expanded-map-column");
+    const mapPreviewSlot = $("#map-preview-slot");
+    const mapActions = $(".map-heading-actions");
     const expandButton = $("#expand-map");
-    if (expanded) mapColumn.append(mapSection);
-    else $("#map-preview-slot").append(mapSection);
+    if (expanded) {
+      mapColumn.append(mapSection);
+      mapActions.append(expandButton);
+    } else {
+      mapPreviewSlot.append(mapSection, expandButton);
+    }
     mapColumn.hidden = !expanded;
     layout.classList.toggle("map-expanded", expanded);
     document.body.classList.toggle("map-open", expanded);
+    if (stayMap) stayMap.scrollWheelZoom[expanded ? "enable" : "disable"]();
+    stayMarkers.forEach((marker) => {
+      const popup = marker.getPopup();
+      if (popup) popup.options.autoPan = expanded;
+    });
     expandButton.setAttribute("aria-expanded", String(expanded));
-    expandButton.innerHTML = expanded ? "Close map <span aria-hidden=\"true\">×</span>" : 'Show map <span aria-hidden="true">↗</span>';
+    expandButton.innerHTML = expanded ? "Close map <span aria-hidden=\"true\">×</span>" : "Show on map";
     $("#map-heading-kicker").textContent = expanded ? "INTERACTIVE MAP" : "MAP PREVIEW";
     $("#stay-map-title").textContent = expanded ? "Stays near your search" : "Explore the area";
     window.setTimeout(() => {
