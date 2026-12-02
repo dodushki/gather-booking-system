@@ -1,9 +1,13 @@
-# Gather sample destination photo credits
+# Gather listing photo credits
 
-These are representative photos of real Philippine destinations; they do not
-claim to depict the fictional sample accommodations. Images are served locally
-from this folder. The copies were resized to 1280 pixels and supplied as JPEGs
-by the Wikimedia Commons thumbnail service; no other edits were made.
+Wikimedia Commons photos are credited below. The property photos in the
+user-supplied section were provided by the site owner; their original sources,
+photographers, and licenses were not provided. Confirm public-use permission
+and any required credit before publishing. The user-supplied PNGs were converted
+to JPEG at 88% quality without resizing.
+
+Images are served locally from this folder. The Commons copies were downloaded
+as JPEGs from the Wikimedia Commons thumbnail service.
 
 | File | Photograph | Creator | License and source |
 |---|---|---|---|
@@ -18,3 +22,36 @@ by the Wikimedia Commons thumbnail service; no other edits were made.
 | `peninsula-manila.jpg` | The Peninsula Manila, Makati City | Ralff Nestor Nacor | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) · [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:The_Peninsula_Manila,_Makati_City,_Feb_2024.jpg) |
 | `hotel-luna-vigan.jpg` | Hotel Luna in Calle Crisologo, Vigan | Tubanismo | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) · [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Hotel_Luna_in_Calle_Crisologo.jpg) |
 | `taal-vista-hotel.jpg` | Taal Vista Hotel main building, Tagaytay | Roel Balingit | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) · [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Taal_Vista_Hotel_main_building.jpg) |
+
+## User-supplied property photos
+
+| File | Listing | Source status |
+|---|---|---|
+| `isla-cabana-resort.jpg` | Isla Cabana Resort | Supplied by user; source, photographer, and license not provided |
+| `the-manor-camp-john-hay.jpg` | The Manor at Camp John Hay | Supplied by user; source, photographer, and license not provided |
+| `henann-resort-alona-beach.jpg` | Henann Resort Alona Beach | Supplied by user; source, photographer, and license not provided |
+| `two-seasons-coron-island.jpg` | Two Seasons Coron Island Resort | Supplied by user; source, photographer, and license not provided |
+| `the-peninsula-manila-lobby.jpg` | The Peninsula Manila | Supplied by user; source, photographer, and license not provided |
+| `shangri-la-the-fort.jpg` | Shangri-La The Fort, Manila | Supplied by user; source, photographer, and license not provided |
+| `hotel-luna-courtyard.jpg` | Hotel Luna | Supplied by user; source, photographer, and license not provided |
+| `taal-vista-hotel-exterior.jpg` | Taal Vista Hotel | Supplied by user; source, photographer, and license not provided |
+| `dusit-thani-manila.jpg` | Dusit Thani Manila | Supplied by user; source, photographer, and license not provided |
+| `the-manila-hotel.jpg` | The Manila Hotel | Supplied by user; source, photographer, and license not provided |
+| `okada-manila.jpg` | Okada Manila | Supplied by user; source, photographer, and license not provided |
+| `discovery-shores-boracay.jpg` | Discovery Shores Boracay | Supplied by user; source, photographer, and license not provided |
+| `amorita-resort.jpg` | Amorita Resort | Supplied by user; source, photographer, and license not provided |
+| `bohol-beach-club.jpg` | Bohol Beach Club | Supplied by user; source, photographer, and license not provided |
+| `shangri-la-mactan-cebu.jpg` | Shangri-La Mactan, Cebu | Supplied by user; source, photographer, and license not provided |
+| `radisson-blu-cebu.jpg` | Radisson Blu Cebu | Supplied by user; source, photographer, and license not provided |
+| `seda-ayala-center-cebu.jpg` | Seda Ayala Center Cebu | Supplied by user; source, photographer, and license not provided |
+| `anya-resort-tagaytay.jpg` | Anya Resort Tagaytay | Supplied by user; source, photographer, and license not provided |
+| `lagen-island-el-nido.jpg` | El Nido Resorts Lagen Island | Supplied by user; source, photographer, and license not provided |
+| `dusit-thani-residence-davao.jpg` | Dusit Thani Residence Davao | Supplied by user; source, photographer, and license not provided |
+| `seda-centrio-cdo.jpg` | Seda Centrio | Supplied by user; source, photographer, and license not provided |
+| `las-casas-bataan.jpg` | Las Casas Filipinas de Acuzar | Supplied by user; source, photographer, and license not provided |
+| `richmonde-hotel-iloilo.jpg` | Richmonde Hotel Iloilo | Supplied by user; source, photographer, and license not provided |
+| `crimson-hotel-filinvest.jpg` | Crimson Hotel Filinvest City | Supplied by user; source, photographer, and license not provided |
+| `belmont-hotel-manila.jpg` | Belmont Hotel Manila | Supplied by user; source, photographer, and license not provided |
+| `manila-bay-sunset.jpg` | Manila destination tile | Supplied by user; source, photographer, and license not provided |
+| `baguio-mountain-view.jpg` | Baguio destination tile | Supplied by user; source, photographer, and license not provided |
+| `bohol-chocolate-hills.jpg` | Bohol destination tile | Supplied by user; source, photographer, and license not provided |
