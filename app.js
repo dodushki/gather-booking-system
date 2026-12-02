@@ -4,10 +4,23 @@
   const GatherData = window.GatherSupabase;
   const state = Booking.createInitialState();
   state.unavailableDates = [];
+  let scrollBackgroundFrame = null;
   let currentUser = null;
   let sharedServiceError = null;
   const $ = (selector, scope) => (scope || document).querySelector(selector);
   const $$ = (selector, scope) => Array.from((scope || document).querySelectorAll(selector));
+  function updateScrollBackground() {
+    if (scrollBackgroundFrame !== null) return;
+    scrollBackgroundFrame = window.requestAnimationFrame(() => {
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      const progress = maxScroll > 0 ? Math.min(window.scrollY / maxScroll, 1) : 0;
+      document.documentElement.style.setProperty("--scroll-tint", `${Math.round(progress * 75)}%`);
+      scrollBackgroundFrame = null;
+    });
+  }
+  window.addEventListener("scroll", updateScrollBackground, { passive: true });
+  window.addEventListener("resize", updateScrollBackground);
+  updateScrollBackground();
   const today = Booking.toDateString(new Date());
   const minDate = Booking.addDays(today, 1);
   let activeTab = "home";
@@ -405,21 +418,21 @@
         <div class="card-photo-wrap">
           <button type="button" class="photo-button" data-open-offering="${escapeHtml(offering.id)}" aria-label="View ${escapeHtml(offering.name)} and dates">
             <img class="card-photo" src="${photoUrl(offering.image)}" alt="${escapeHtml(offeringPhotoAlt(offering))}" loading="lazy">
-            <span class="card-badge">${escapeHtml(offering.badge || offering.category)}</span>
           </button>
+          <span class="card-badge">${escapeHtml(offering.badge || offering.category)}</span>
           <button type="button" class="favorite-button${state.favorites.includes(offering.id) ? " saved" : ""}" data-favorite="${escapeHtml(offering.id)}" aria-label="${state.favorites.includes(offering.id) ? "Remove" : "Save"} ${escapeHtml(offering.name)} ${state.favorites.includes(offering.id) ? "from" : "to"} favorites" aria-pressed="${state.favorites.includes(offering.id)}">${state.favorites.includes(offering.id) ? "♥" : "♡"}</button>
         </div>
         <div class="offering-open">
           <div class="offering-details">
-            <div class="offering-title-row"><h3>${escapeHtml(offering.name)}</h3>${Number(offering.reviews) > 0 ? `<span class="rating-chip"><span aria-hidden="true">★</span> ${Number(offering.rating).toFixed(1)}</span>` : ""}</div>
-            <p class="offering-location">${escapeHtml(offering.category)} <span>·</span> ${escapeHtml(offering.location)}</p>
+            <div class="offering-title-row"><div><p class="offering-location">${escapeHtml(offering.location)}</p><h3>${escapeHtml(offering.name)}</h3></div>${Number(offering.reviews) > 0 ? `<span class="rating-chip"><span aria-hidden="true">★</span> ${Number(offering.rating).toFixed(1)}</span>` : ""}</div>
+            <p class="offering-category">${escapeHtml(offering.category)}</p>
             <p class="offering-summary">${escapeHtml(offering.description)}</p>
-            <div class="property-facts"><span>${Number(offering.guests)} guests</span><span>${Number(offering.bedrooms || 1)} bedroom${Number(offering.bedrooms) === 1 ? "" : "s"}</span><span>${Number(offering.bathrooms || 1)} bath</span></div>
+            <div class="property-facts"><span>${Number(offering.guests)} guests</span><span>${Number(offering.bedrooms || 1)} bedroom${Number(offering.bedrooms) === 1 ? "" : "s"}</span><span>${Number(offering.bathrooms || 1)} bath${Number(offering.bathrooms) === 1 ? "" : "s"}</span></div>
             <div class="amenity-row">${(offering.amenities || []).slice(0, 3).map((amenity) => `<span>${escapeHtml(amenity)}</span>`).join("")}</div>
           </div>
           <div class="offering-bottom">
-            <span class="review-copy"><strong>${Number(offering.reviews) > 0 ? `${Number(offering.reviews)} Gather reviews` : "New to Gather"}</strong><small>${Number(offering.reviews) > 0 ? "Guest feedback" : "Confirm details with the property"}</small></span>
-            <div class="price-action"><span class="price"><small>Est. </small>${money(offering.price)}<small> / night</small></span><button type="button" class="card-dates-button" data-open-offering="${escapeHtml(offering.id)}">Check dates <span aria-hidden="true">→</span></button></div>
+            <span class="review-copy"><strong>${Number(offering.reviews) > 0 ? `${Number(offering.reviews)} Gather reviews` : "A Gather listing"}</strong><small>${Number(offering.reviews) > 0 ? "Guest feedback" : "Rates and details need confirmation"}</small></span>
+            <div class="price-action"><span class="price"><small>From </small>${money(offering.price)}<small> / night</small></span><button type="button" class="card-dates-button" data-open-offering="${escapeHtml(offering.id)}">View stay <span aria-hidden="true">→</span></button></div>
             <div class="stay-card-dates">${escapeHtml(stayDates(searchCheckin, searchCheckout))} <span>· ${Booking.getNights(searchCheckin, searchCheckout)} nights</span></div>
           </div>
         </div>
@@ -703,15 +716,14 @@
     $("#empty-bookings").classList.toggle("hidden", bookings.length > 0);
     elements.bookingList.innerHTML = bookings.map((booking) => `
       <article class="booking-card${booking.status === "cancelled" ? " cancelled" : ""}">
-        <img class="booking-photo" src="${photoUrl(booking.image, 280)}" alt="">
+        <div class="booking-photo-wrap"><img class="booking-photo" src="${photoUrl(booking.image, 420)}" alt="${escapeHtml(booking.offeringName)}"><span class="booking-category">${escapeHtml(booking.status === "pending" ? "Request pending" : booking.status === "confirmed" ? "Marked confirmed" : "Cancelled")}</span></div>
         <div class="booking-detail">
-          <span class="booking-category">${escapeHtml(booking.category || "A Gather stay")} · ${escapeHtml(booking.status === "pending" ? "Awaiting confirmation" : booking.status)}</span>
+          <p class="booking-location">${escapeHtml(booking.location || booking.category || "A Gather stay")}</p>
           <h3>${escapeHtml(booking.offeringName)}</h3>
-          <p class="booking-location">${escapeHtml(booking.location || "")}</p>
-          <p>${escapeHtml(stayDates(booking.checkin, booking.checkout))} <span class="detail-separator">·</span> ${Number(booking.nights)} nights, ${Number(booking.guests)} ${Number(booking.guests) === 1 ? "guest" : "guests"}</p>
-          <p class="booking-contact">Requested by ${escapeHtml(booking.name)}${booking.email ? ` · ${escapeHtml(booking.email)}` : ""}</p>
+          <p class="booking-date-line"><strong>${escapeHtml(stayDates(booking.checkin, booking.checkout))}</strong><span class="detail-separator">·</span>${Number(booking.nights)} ${Number(booking.nights) === 1 ? "night" : "nights"}<span class="detail-separator">·</span>${Number(booking.guests)} ${Number(booking.guests) === 1 ? "guest" : "guests"}</p>
+          <p class="booking-contact">Request ID <span>${escapeHtml(booking.id)}</span></p>
         </div>
-        <div class="booking-actions"><strong>${money(booking.total)}</strong>${booking.status !== "cancelled" ? `<button type="button" class="button button-outline" data-cancel-booking="${escapeHtml(booking.id)}">Cancel request</button>` : `<span class="cancelled-label">Cancelled</span>`}</div>
+        <div class="booking-actions"><span class="booking-total-label">Estimated total</span><strong>${money(booking.total)}</strong>${booking.status !== "cancelled" ? `<button type="button" class="button button-outline" data-cancel-booking="${escapeHtml(booking.id)}">Cancel request</button>` : `<span class="cancelled-label">Cancelled</span>`}</div>
       </article>`).join("");
   }
 
@@ -741,7 +753,7 @@
       ? state.bookings.filter((booking) => booking.accountId === currentUser.id && booking.status !== "cancelled").length
       : 0);
     elements.manageOfferings.innerHTML = offerings.length ? offerings.map((offering) => `
-      <article class="managed-offering"><img src="${photoUrl(offering.image, 140)}" alt="" class="managed-photo"><div class="managed-info"><h3>${escapeHtml(offering.name)}</h3><p>${escapeHtml(offering.category)} · ${escapeHtml(offering.location)}</p><p class="managed-hours">${money(offering.price)} / night · Up to ${Number(offering.guests)} guests · ${Number(offering.minimumNights || 1)}-night minimum</p></div><div class="managed-actions"><button type="button" class="icon-button" data-edit-offering="${escapeHtml(offering.id)}" aria-label="Edit ${escapeHtml(offering.name)}">✎</button><button type="button" class="icon-button delete-button" data-delete-offering="${escapeHtml(offering.id)}" aria-label="Remove ${escapeHtml(offering.name)}">×</button></div></article>
+      <article class="managed-offering"><img src="${photoUrl(offering.image, 220)}" alt="" class="managed-photo"><div class="managed-info"><span class="managed-category">${escapeHtml(offering.category)}</span><h3>${escapeHtml(offering.name)}</h3><p>${escapeHtml(offering.location)}</p><p class="managed-hours">${money(offering.price)} / night <span>·</span> Up to ${Number(offering.guests)} guests <span>·</span> ${Number(offering.minimumNights || 1)}-night minimum</p></div><div class="managed-actions"><button type="button" class="icon-button" data-edit-offering="${escapeHtml(offering.id)}" aria-label="Edit ${escapeHtml(offering.name)}">✎</button><button type="button" class="icon-button delete-button" data-delete-offering="${escapeHtml(offering.id)}" aria-label="Remove ${escapeHtml(offering.name)}">×</button></div></article>
     `).join("") : `<div class="manage-empty"><p>No stays yet. Add a place and welcome your first guests.</p></div>`;
     const hostIds = new Set(offerings.map((offering) => offering.id));
     const incoming = currentUser
@@ -750,7 +762,7 @@
     $("#host-booking-empty").textContent = isAdmin ? "No booking records yet." : "New booking requests for your places will show up here.";
     $("#host-booking-empty").classList.toggle("hidden", incoming.length > 0);
     $("#host-booking-list").innerHTML = incoming.map((booking) => `
-      <article class="host-booking"><div><span class="booking-category">${escapeHtml(booking.status)} · ${Number(booking.guests)} ${Number(booking.guests) === 1 ? "guest" : "guests"}</span><h3>${escapeHtml(booking.offeringName)}</h3><p>${escapeHtml(stayDates(booking.checkin, booking.checkout))} · ${Number(booking.nights)} nights</p><p>Guest: ${escapeHtml(booking.name)}${booking.email ? ` · ${escapeHtml(booking.email)}` : ""}</p></div><strong>${money(booking.total)}</strong>${isAdmin ? `<button type="button" class="button button-outline booking-admin-edit" data-edit-booking="${escapeHtml(booking.id)}">Edit details</button>` : ""}</article>
+      <article class="host-booking"><div><span class="booking-category">${escapeHtml(booking.status === "pending" ? "Pending request" : booking.status)} · ${Number(booking.guests)} ${Number(booking.guests) === 1 ? "guest" : "guests"}</span><h3>${escapeHtml(booking.offeringName)}</h3><p>${escapeHtml(stayDates(booking.checkin, booking.checkout))} · ${Number(booking.nights)} ${Number(booking.nights) === 1 ? "night" : "nights"}</p><p>Guest: ${escapeHtml(booking.name)}${booking.email ? ` · ${escapeHtml(booking.email)}` : ""}</p></div><strong>${money(booking.total)}</strong>${isAdmin ? `<button type="button" class="button button-outline booking-admin-edit" data-edit-booking="${escapeHtml(booking.id)}">Edit details</button>` : ""}</article>
     `).join("");
   }
 
