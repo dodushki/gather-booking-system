@@ -3,10 +3,14 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f5f7f5">
+    <meta name="theme-color" content="#f7f6f1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' https://unpkg.com 'unsafe-inline'; img-src 'self' data: blob: https://gcrxsoacrdzyksutwjga.supabase.co https://images.unsplash.com https://server.arcgisonline.com; connect-src 'self' https://gcrxsoacrdzyksutwjga.supabase.co https://api.emailjs.com; font-src 'self'">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta http-equiv="X-Content-Type-Options" content="nosniff">
     <meta name="description" content="Find your place to stay. Browse thoughtful spaces, check your dates, and book with Gather.">
     <title>Gather — Places that feel like somewhere</title>
-    <link rel="stylesheet" href="styles.css?v=20261103-spacing">
+    <link rel="stylesheet" href="styles.css?v=20261205-gather-redesign">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   </head>
   <body>
@@ -33,7 +37,7 @@
               <a class="text-link home-explore-link" href="#search" data-tab-link="search">Explore all stays <span aria-hidden="true">→</span></a>
             </div>
             <div class="hero-photo">
-              <img src="https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1400&q=85" alt="Welcoming hotel surrounded by tropical greenery" fetchpriority="high">
+              <img src="assets/stays/coron-twin-lagoon.jpg" alt="Turquoise water and limestone cliffs at Twin Lagoon in Coron, Palawan" fetchpriority="high">
               <span class="hero-photo-caption"><span class="caption-spark">✳</span> YOUR NEXT CHAPTER STARTS HERE</span>
               <div class="hero-photo-note"><span>Stay a little differently.</span><strong>Made for your kind of getaway</strong></div>
             </div>
@@ -96,15 +100,15 @@
                 <div class="view-toggle" id="results-view-toggle" role="group" aria-label="Results layout"><button type="button" class="view-toggle-button selected" data-view-mode="list" aria-pressed="true" aria-label="List view"><span aria-hidden="true">☷</span><span>List</span></button><button type="button" class="view-toggle-button" data-view-mode="grid" aria-pressed="false" aria-label="Grid view"><span aria-hidden="true">▦</span><span>Grid</span></button></div>
               </div>
             </div>
+            <div class="map-preview-slot" id="map-preview-slot">
+              <section class="stay-map-section" aria-labelledby="stay-map-title">
+                <div class="map-heading"><div><p class="eyebrow" id="map-heading-kicker">EXPLORE BY MAP</p><h3 id="stay-map-title">Find stays across the Philippines</h3></div><div class="map-heading-actions"><span id="map-status" role="status">Loading map…</span><button type="button" class="map-control-button" id="expand-map" aria-expanded="false" aria-controls="stay-map">Show map <span aria-hidden="true">↗</span></button></div></div>
+                <div id="stay-map" role="region" aria-label="Map of available Gather stays in the Philippines"></div>
+                <p class="map-attribution">Approximate stay areas. Philippines boundary: <a href="https://www.geoboundaries.org/" target="_blank" rel="noopener noreferrer">geoBoundaries</a> / OCHA Philippines &amp; NAMRIA, CC BY 3.0 IGO.</p>
+              </section>
+            </div>
             <div class="stay-results-layout" id="stay-results-layout">
               <aside class="stay-filter-sidebar" aria-label="Filter stays">
-                <div class="map-preview-slot" id="map-preview-slot">
-                  <section class="stay-map-section" aria-labelledby="stay-map-title">
-                    <div class="map-heading"><div><p class="eyebrow" id="map-heading-kicker">MAP PREVIEW</p><h3 id="stay-map-title">Explore the area</h3></div><div class="map-heading-actions"><span id="map-status" role="status">Loading map…</span><button type="button" class="map-control-button" id="expand-map" aria-expanded="false" aria-controls="stay-map">Show map <span aria-hidden="true">↗</span></button></div></div>
-                    <div id="stay-map" role="region" aria-label="Map of available Gather stays in the Philippines"></div>
-                    <p class="map-attribution">Approximate stay areas. Philippines boundary: <a href="https://www.geoboundaries.org/" target="_blank" rel="noopener noreferrer">geoBoundaries</a> / OCHA Philippines &amp; NAMRIA, CC BY 3.0 IGO.</p>
-                  </section>
-                </div>
                 <h3 class="filter-sidebar-title">Filter stays</h3>
                 <section class="stay-filter-group"><h4>Stay type</h4><div class="category-row" id="category-filters" aria-label="Filter by stay type"></div></section>
                 <details class="filter-disclosure">

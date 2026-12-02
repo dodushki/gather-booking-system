@@ -1,3 +1,5 @@
+// Public EmailJS browser identifiers only.
+// Never place an EmailJS private key or email-account password in this file.
 window.GATHER_EMAIL_CONFIG = Object.freeze({
   serviceId: "service_xqt6eza",
   templateId: "template_7erkc2r",

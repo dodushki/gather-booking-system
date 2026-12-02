@@ -1,0 +1,18 @@
+# Local environment and secret files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Supabase local state and CLI credentials
+.supabase/
+supabase/.temp/
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+*.log
+

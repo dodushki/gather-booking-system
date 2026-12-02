@@ -16,6 +16,14 @@ Then visit [http://localhost:4173](http://localhost:4173). Stop the local server
 
 With the local server running, open [http://localhost:4173/tests.html](http://localhost:4173/tests.html). The page runs focused browser-native checks for stay lengths, minimum stays, guest capacity, overlapping reservations, cancellation, booking validation, local assistant recommendations and listing drafts, EmailJS notifications, and the local Philippines border asset.
 
+## Public-site safety
+
+The site and repository remain public; these safeguards do not make them private or hacker-proof. Supabase publishable keys, EmailJS service/template/public identifiers, and public project URLs are browser-facing configuration; never add a Supabase service-role key, database password, EmailJS private key, Groq API key, or account credential to source files.
+
+Restrict EmailJS to the public Gather origin, keep Supabase Row Level Security enabled, and use separate server-side secrets for the AI provider. Do not publish real guest, host, payment, password, or administrator account details. Use the `.gitignore` rules before adding environment or credential files.
+
+The public page sends `noindex, nofollow` to discourage search engines from listing it. This is not access control: anyone with the URL can still open the site. Keep credentials and private account information out of public content, and use hosting or authentication controls if the site itself must be restricted.
+
 ## Booking requests and email notifications
 
 The disclaimer appears once per browser session and explains that listings, rates, and availability may be inaccurate. Submitting a request saves it in Gather; it is not sent to the property and does not reserve a room or confirm a stay. Guests must contact the property directly to verify dates, price, and terms. Pending requests do not block availability. Gather does not process payments or claim property affiliation, and this MVP has no in-app property confirmation workflow.
