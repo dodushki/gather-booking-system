@@ -143,6 +143,16 @@
           const customDefaultPhoto = api.withDefaultOfferings([{ id: "isla-norte", image: "https://example.test/custom-photo.jpg" }]);
           assert(customDefaultPhoto.find((offering) => offering.id === "isla-norte").image === "https://example.test/custom-photo.jpg", "A custom photo on a default listing should remain unchanged");
         });
+        test("migrates only unchanged starter prices", function () {
+          const previousPrice = api.PREVIOUS_DEFAULT_PRICES["isla-norte"];
+          const currentPrice = api.DEFAULT_OFFERINGS.find((offering) => offering.id === "isla-norte").price;
+          const migrated = api.withDefaultOfferings([{ id: "isla-norte", price: previousPrice }]);
+          const custom = api.withDefaultOfferings([{ id: "isla-norte", price: previousPrice + 100 }]);
+          const hostManaged = api.withDefaultOfferings([{ id: "isla-norte", ownerId: "host-1", price: previousPrice }]);
+          assert(migrated.find((offering) => offering.id === "isla-norte").price === currentPrice, "An unchanged starter price should migrate to its reduced price");
+          assert(custom.find((offering) => offering.id === "isla-norte").price === previousPrice + 100, "A custom starter price should remain unchanged");
+          assert(hostManaged.find((offering) => offering.id === "isla-norte").price === previousPrice, "A host-managed price should remain unchanged");
+        });
         test("adds new sample stays to saved inventory without replacing host listings", function () {
           const saved = state.offerings.slice(0, 4).map((offering) => ({ ...offering, price: offering.price + 100 }));
           saved.push({ id: "host-place", name: "Host place", category: "Guest houses", location: "Cebu City, Philippines", price: 3000, days: [0, 1, 2, 3, 4, 5, 6], amenities: [] });
@@ -192,6 +202,46 @@
           throws(() => api.createBooking(api.createInitialState(), { offeringId: casa.id, checkin: "2030-01-05", checkout, guests: 2, name: "Alex Doe", email: "alex@example.com" }, now), "future");
         });
         async function finish() {
+          await testAsync("migrates only unchanged shared starter prices", async function () {
+            const source = await (await fetch("./supabase-data.js")).text();
+            const frame = document.createElement("iframe");
+            frame.hidden = true;
+            frame.srcdoc = "<!doctype html><html><body></body></html>";
+            try {
+              await new Promise((resolve) => {
+                frame.onload = resolve;
+                document.body.appendChild(frame);
+              });
+              const testWindow = frame.contentWindow;
+              const oldPrice = api.PREVIOUS_DEFAULT_PRICES["isla-norte"];
+              const newPrice = api.DEFAULT_OFFERINGS.find((offering) => offering.id === "isla-norte").price;
+              testWindow.GATHER_SUPABASE_CONFIG = { url: "https://gather.example", publishableKey: "public-key" };
+              testWindow.GatherBooking = {
+                DEFAULT_OFFERINGS: [{ id: "isla-norte", price: newPrice, image: "assets/stays/isla-cabana-resort.jpg" }],
+                PREVIOUS_DEFAULT_IMAGES: {},
+                PREVIOUS_DEFAULT_PRICES: { "isla-norte": oldPrice }
+              };
+              const rows = [
+                { id: "isla-norte", owner_id: null, price: oldPrice },
+                { id: "isla-norte", owner_id: null, price: oldPrice + 100 },
+                { id: "isla-norte", owner_id: "host-1", price: oldPrice }
+              ];
+              testWindow.supabase = {
+                createClient: () => ({
+                  from: () => ({
+                    select() { return this; },
+                    order: async () => ({ data: rows, error: null })
+                  }),
+                  rpc: async () => ({ data: [], error: null })
+                })
+              };
+              testWindow.eval(source);
+              const data = await testWindow.GatherSupabase.loadData(null);
+              assert(data.offerings.map((offering) => offering.price).join(",") === [newPrice, oldPrice + 100, oldPrice].join(","), "Shared starter rates should migrate without changing custom or host-managed prices");
+            } finally {
+              frame.remove();
+            }
+          });
           await testAsync("provides a private Gather-specific booking and listing assistant", async function () {
             const response = await fetch("./index.html");
             const markup = await response.text();
@@ -218,12 +268,14 @@
             assert(appScript.includes("window.GatherChatListingDraft") && appScript.includes("window.GatherChatBookingPreferences") && appScript.includes("GatherChatActions"), "Assistant actions should connect to Gather’s booking and editable listing flows");
             assert(styles.includes(".trip-chat {") && styles.includes("@media (max-width: 620px)") && styles.includes(".trip-chat-form { grid-template-columns: 1fr;"), "The assistant should remain usable on mobile-sized screens");
             assert(!markup.includes('id="guide-view"') && !markup.includes('class="feature-guide-trigger"') && !markup.includes("guide-script-list") && !markup.includes(">Tour</button>"), "The Tour entry and presenter-notes list should be removed");
-            assert(styles.includes("grid-template-columns: minmax(235px, 34%) minmax(0, 1fr)") && styles.includes("--green: #176f78") && styles.includes("--sans:"), "Search list cards should use a wider photo column within the refreshed style system");
+            assert(styles.includes("grid-template-columns: minmax(210px, 34%) minmax(0, 1fr)") && styles.includes("--green: #176f78") && styles.includes("--sans:"), "Search list cards should use a wider photo column within the refreshed style system");
             assert(markup.includes('id="welcome-gate"') && markup.includes('id="welcome-dismiss"') && markup.includes("A booking request is not a confirmed reservation") && !markup.includes("id=\"welcome-continue-session\""), "The entry disclaimer should explain pending requests without forcing sign-in");
             assert(markup.includes('id="category-filters"') && markup.includes('class="stay-filter-sidebar"') && markup.includes('id="max-price-filter"') && markup.includes('id="min-rating-filter"'), "Find stays should keep categories and key filters in a dedicated left sidebar");
             assert(markup.includes('id="sort-select"') && markup.includes('id="results-view-toggle"') && markup.includes('data-view-mode="list"') && markup.includes('data-view-mode="grid"'), "Search results should offer accessible sort and list or grid controls");
             assert(markup.includes('id="map-preview-slot"') && markup.includes('id="expanded-map-column"') && appScript.includes('mapColumn.append(mapSection)'), "Opening the map should expand into a split view while retaining filters and results");
-            assert(styles.includes(".map-preview-slot .stay-map-section { height: 360px;") && markup.indexOf('id="map-preview-slot"') < markup.indexOf('id="stay-results-layout"') && styles.includes("align-items: stretch;"), "Show a full-width map above filters and stretch filters alongside the stay results");
+            assert(styles.includes('.stay-results-layout { position: relative; min-width: 0; display: grid; grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: 295px auto; grid-template-areas: "map results" "filters results";') && markup.indexOf('id="stay-results-layout"') < markup.indexOf('id="map-preview-slot"') && markup.indexOf('id="map-preview-slot"') < markup.indexOf('class="stay-filter-sidebar"') && markup.indexOf('class="map-attribution"') < markup.indexOf('id="expand-map"') && styles.includes(".map-preview-slot #expand-map { display: block; width: max-content; margin: 8px auto 0;"), "Place the map control centered beneath the map preview");
+            assert(appScript.includes("scrollWheelZoom: false") && appScript.includes('stayMap.scrollWheelZoom[expanded ? "enable" : "disable"]()'), "The map preview should preserve page scrolling and enable wheel zoom only when expanded");
+            assert(appScript.includes('primary.bindPopup(popup, { autoPan: document.body.classList.contains("map-open") })') && appScript.includes("popup.options.autoPan = expanded"), "Hovering a stay in the preview should not auto-pan the map");
             assert(styles.includes(".stay-map-section { isolation: isolate;"), "Keep Leaflet map layers below page dialogs and overlays");
             assert(markup.includes("Request to book") || appScript.includes("Request to book"), "Guests should see a sign-in-gated request-to-book flow");
             assert(markup.includes('id="place-view"') && markup.includes('id="place-detail-content"'), "Opening a stay should lead to its own details page");
@@ -243,10 +295,11 @@
             assert(schema.includes("or public.is_gather_admin()") && schema.includes("perform pg_advisory_xact_lock(hashtext(p_offering_id))"), "Administrators should manage all listings and booking conflict checks should be serialized");
             assert(appScript.includes('currentUser.role === "admin"') && appScript.includes('data-edit-booking="${escapeHtml(booking.id)}"') && appScript.includes('id="admin-booking-form"') && dataScript.includes('client.rpc("update_booking_admin"'), "The admin dashboard should edit bookings through the protected database function");
             assert(styles.includes(".booking-admin-edit") && styles.includes(".host-booking { display: flex; align-items: start; flex-wrap: wrap;"), "Admin booking controls should remain usable on narrow screens");
-            assert(styles.includes(".brand { display: inline-flex; align-items: center; gap: 11px;") && styles.includes("font-size: 27px; font-weight: 760;") && styles.includes(".brand-mark { width: 42px; height: 42px;"), "The Gather wordmark and mark should be more prominent in the header");
+            assert(styles.includes(".brand { display: inline-flex; align-items: center; gap: 7px;") && styles.includes("font-size: 19px; font-weight: 760;") && styles.includes(".brand-mark { width: 30px; height: 30px;"), "The Gather wordmark should fit the compact header");
             assert(styles.includes("padding: 54px 0 42px;") && styles.includes("margin: 0 0 78px;") && styles.includes("padding: 0 0 80px;"), "Homepage sections should have clear, generous vertical separation");
             assert(styles.includes(".brand-mark { width: 36px; height: 36px;") && styles.includes(".search-panel { margin-bottom: 51px;") && styles.includes(".home-discovery { padding-bottom: 55px;"), "The brand and section spacing should adapt for mobile");
-            assert(markup.includes("styles.css?v=20261202-destination-photos-5") && markup.includes("app.js?v=20261202-listing-photos-25"), "The updated visual style and app should bypass stale browser caches");
+            assert(markup.includes("styles.css?v=20261202-stays-compact-10") && markup.includes("booking.js?v=20261202-listing-prices-10") && markup.includes("supabase-data.js?v=20261202-listing-prices-10") && markup.includes("app.js?v=20261202-compact-map-3"), "The updated visual style and scripts should bypass stale browser caches");
+            assert(styles.includes(".map-preview-slot .stay-map-section { position: relative; height: 231px;") && styles.includes(".offering-grid.list-view .card-photo-wrap { height: auto; min-height: 210px;") && styles.includes(".amenity-row:empty { display: none; }"), "The stays map and list cards should use the more compact layout");
             assert(markup.includes('<meta name="robots" content="noindex, nofollow">') && markup.includes('src="assets/stays/two-seasons-coron-island.jpg"'), "The presentation site should discourage search indexing and use the supplied Coron photo");
             assert(!markup.includes('class="photo-credits"'), "The public page should not show a photo-credit disclosure");
           });
@@ -262,7 +315,7 @@
               });
               const chatWindow = frame.contentWindow;
               chatWindow.GATHER_SUPABASE_CONFIG = { url: "https://gather.example", publishableKey: "public-key" };
-              chatWindow.GatherBooking = { DEFAULT_OFFERINGS: [], PREVIOUS_DEFAULT_IMAGES: {} };
+              chatWindow.GatherBooking = { DEFAULT_OFFERINGS: [], PREVIOUS_DEFAULT_IMAGES: {}, PREVIOUS_DEFAULT_PRICES: {} };
               chatWindow.supabase = {
                 createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "session-token" } }, error: null }) } })
               };
@@ -469,6 +522,12 @@
             assert(schema.includes("where id = 'tagaytay-farmstay' and image = 'assets/stays/tagaytay-taal.jpg'"), "The schema should update the Taal Vista photo only when its destination photo is unchanged");
             assert(schema.includes("'assets/stays/siargao-cloud9.jpg'"), "The schema should seed the local destination photo");
             assert(api.DEFAULT_OFFERINGS.every((offering) => schema.includes(`('${offering.id}',`)), "The Supabase migration should seed every default listing");
+            api.DEFAULT_OFFERINGS.forEach((offering) => {
+              const oldPrice = api.PREVIOUS_DEFAULT_PRICES[offering.id];
+              const seedPrice = new RegExp(`\\('${offering.id}',[^\\r\\n]*?, ${offering.price}, 4\\.[0-9],`);
+              assert(seedPrice.test(schema), `The Supabase seed should use the reduced price for ${offering.id}`);
+              assert(schema.includes(`where id = '${offering.id}' and owner_id is null and price in (${oldPrice}, ${offering.price})`), `The Supabase migration should preserve custom prices for ${offering.id}`);
+            });
           });
           await testAsync("allows browsing behind a clear booking disclaimer and gates booking on sign-in", async function () {
             const response = await fetch("./index.html");
