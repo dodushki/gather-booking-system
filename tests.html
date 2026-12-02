@@ -97,15 +97,51 @@
             Number.isFinite(offering.longitude) && offering.longitude >= 115 && offering.longitude <= 128
           ), "Every sample stay should have map coordinates in the Philippines");
         });
-        test("uses locally stored destination photos and upgrades cached sample images", function () {
-          assert(api.DEFAULT_OFFERINGS.every((offering) => /^assets\/stays\/[a-z0-9-]+\.jpg$/.test(offering.image)), "Every starter stay should use a local destination photo");
-          assert(api.DEFAULT_OFFERINGS.find((offering) => offering.name === "The Peninsula Manila").image === "assets/stays/peninsula-manila.jpg", "The Peninsula listing should use its property photo");
-          assert(api.DEFAULT_OFFERINGS.find((offering) => offering.name === "Hotel Luna").image === "assets/stays/hotel-luna-vigan.jpg", "Hotel Luna should use its property photo");
-          assert(api.DEFAULT_OFFERINGS.find((offering) => offering.name === "Taal Vista Hotel").image === "assets/stays/taal-vista-hotel.jpg", "Taal Vista should use its property photo");
+        test("uses locally stored listing photos and upgrades cached sample images", function () {
+          assert(api.DEFAULT_OFFERINGS.every((offering) => /^assets\/stays\/[a-z0-9-]+\.jpg$/.test(offering.image)), "Every starter stay should use a local JPEG photo");
+          const assignedPhotos = [
+            ["isla-norte", "assets/stays/isla-cabana-resort.jpg"],
+            ["amihan-cabin", "assets/stays/the-manor-camp-john-hay.jpg"],
+            ["bahay-tala", "assets/stays/henann-resort-alona-beach.jpg"],
+            ["coron-cove", "assets/stays/two-seasons-coron-island.jpg"],
+            ["luntian-city-hotel", "assets/stays/the-peninsula-manila-lobby.jpg"],
+            ["bgc-serviced-suite", "assets/stays/shangri-la-the-fort.jpg"],
+            ["vigan-heritage-inn", "assets/stays/hotel-luna-courtyard.jpg"],
+            ["tagaytay-farmstay", "assets/stays/taal-vista-hotel-exterior.jpg"],
+            ["peninsula-makati", "assets/stays/dusit-thani-manila.jpg"],
+            ["manila-hotel-ermita", "assets/stays/the-manila-hotel.jpg"],
+            ["okada-manila", "assets/stays/okada-manila.jpg"],
+            ["discovery-shores-boracay", "assets/stays/discovery-shores-boracay.jpg"],
+            ["amorita-bohol", "assets/stays/amorita-resort.jpg"],
+            ["bohol-beach-club", "assets/stays/bohol-beach-club.jpg"],
+            ["shangri-la-mactan", "assets/stays/shangri-la-mactan-cebu.jpg"],
+            ["radisson-blu-cebu", "assets/stays/radisson-blu-cebu.jpg"],
+            ["seda-cebu", "assets/stays/seda-ayala-center-cebu.jpg"],
+            ["anya-tagaytay", "assets/stays/anya-resort-tagaytay.jpg"],
+            ["lagen-island-el-nido", "assets/stays/lagen-island-el-nido.jpg"],
+            ["dusit-davao", "assets/stays/dusit-thani-residence-davao.jpg"],
+            ["seda-centrio-cdo", "assets/stays/seda-centrio-cdo.jpg"],
+            ["las-casas-bataan", "assets/stays/las-casas-bataan.jpg"],
+            ["richmonde-iloilo", "assets/stays/richmonde-hotel-iloilo.jpg"],
+            ["crimson-filinvest", "assets/stays/crimson-hotel-filinvest.jpg"],
+            ["belmont-manila", "assets/stays/belmont-hotel-manila.jpg"]
+          ];
+          assignedPhotos.forEach(([id, image]) => {
+            assert(api.DEFAULT_OFFERINGS.find((offering) => offering.id === id).image === image, `Listing ${id} should use its supplied property photo`);
+          });
+          assert(api.DEFAULT_OFFERINGS.find((offering) => offering.name === "Hotel Luna").image === "assets/stays/hotel-luna-courtyard.jpg", "Hotel Luna should use its supplied property photo");
+          assert(api.DEFAULT_OFFERINGS.find((offering) => offering.name === "Taal Vista Hotel").image === "assets/stays/taal-vista-hotel-exterior.jpg", "Taal Vista should use its supplied property photo");
           const cached = api.withDefaultOfferings([{ ...state.offerings[0], image: "photo-1510414842594-a61c69b5ae57" }]);
-          assert(cached.find((offering) => offering.id === "isla-norte").image === "assets/stays/siargao-cloud9.jpg", "Old cached sample photos should migrate to the destination image");
+          assert(cached.find((offering) => offering.id === "isla-norte").image === "assets/stays/isla-cabana-resort.jpg", "Old cached sample photos should migrate to the new property photo");
+          Object.entries(api.PREVIOUS_DEFAULT_IMAGES).forEach(([id, image]) => {
+            const migrated = api.withDefaultOfferings([{ id, image }]);
+            const expected = api.DEFAULT_OFFERINGS.find((offering) => offering.id === id).image;
+            assert(migrated.find((offering) => offering.id === id).image === expected, `The prior default photo for ${id} should migrate to its supplied property photo`);
+          });
           const hostListing = api.withDefaultOfferings([{ id: "host-place", name: "Host place", image: "https://example.test/host-photo.jpg", days: [], amenities: [] }]);
           assert(hostListing.find((offering) => offering.id === "host-place").image === "https://example.test/host-photo.jpg", "Host-uploaded photos should remain unchanged");
+          const customDefaultPhoto = api.withDefaultOfferings([{ id: "isla-norte", image: "https://example.test/custom-photo.jpg" }]);
+          assert(customDefaultPhoto.find((offering) => offering.id === "isla-norte").image === "https://example.test/custom-photo.jpg", "A custom photo on a default listing should remain unchanged");
         });
         test("adds new sample stays to saved inventory without replacing host listings", function () {
           const saved = state.offerings.slice(0, 4).map((offering) => ({ ...offering, price: offering.price + 100 }));
@@ -190,6 +226,15 @@
             assert(styles.includes(".map-preview-slot .stay-map-section { height: 360px;") && markup.indexOf('id="map-preview-slot"') < markup.indexOf('id="stay-results-layout"') && styles.includes("align-items: stretch;"), "Show a full-width map above filters and stretch filters alongside the stay results");
             assert(styles.includes(".stay-map-section { isolation: isolate;"), "Keep Leaflet map layers below page dialogs and overlays");
             assert(markup.includes("Request to book") || appScript.includes("Request to book"), "Guests should see a sign-in-gated request-to-book flow");
+            assert(markup.includes('id="place-view"') && markup.includes('id="place-detail-content"'), "Opening a stay should lead to its own details page");
+            assert(appScript.includes("function renderPlaceDetails(offering)") && appScript.includes('navigate("place")') && appScript.includes('data-request-place-booking'), "Stay cards should open details before continuing to a booking request");
+            assert(appScript.includes("Booking.isAvailable(offering, checkin, checkout") && appScript.includes('route.startsWith("place/")'), "Stay details should check availability and support a direct, reloadable route");
+            assert(markup.includes('data-occupancy-control="home"') && markup.includes('data-occupancy-control="results"') && !markup.includes("♧"), "Search forms should use the accessible occupancy picker instead of the old symbol");
+            assert(appScript.includes("function occupancyMarkup(prefix)") && appScript.includes('data-occupancy-change="${key}"') && appScript.includes('searchParams.set("children"') && appScript.includes("Occupancy requested:"), "Adult, child, and room selections should persist through the existing guest-count booking flow");
+            assert(appScript.includes("updatePlaceAvailability(offering, searchCheckin, searchCheckout, searchGuests)"), "Changing occupancy on a place page should recheck availability with the selected dates");
+            assert(appScript.includes("renderSearchControls(container);") && appScript.includes("const guestLimit = Number(offering.guests) || 1;") && appScript.includes('class="place-capacity-icon"') && !appScript.includes("♧"), "Place details should render the shared pickers and guest capacity without the old glyph");
+            assert(markup.includes('data-date-range-control="home"') && markup.includes('data-date-range-control="results"') && appScript.includes("function renderCalendarMonth(monthOffset)") && appScript.includes('data-date-value="${dateString}"'), "Search forms should provide an interactive two-month date-range picker");
+            assert(appScript.includes("searchCheckin = draftCheckin") && appScript.includes('data-date-done="${control.dataset.dateRangeControl}"') && appScript.includes("Check your updated dates"), "Date selection should update search and place availability consistently");
             assert(appScript.includes('if (!currentUser || currentUser.isAnonymous)') && appScript.includes('openAuthModal("signup", "guest", { type: "booking", offeringId })'), "An account should be required only when a guest starts a booking request");
             assert(styles.includes(".stay-filter-sidebar .category-row { display: flex; flex-direction: column;") && styles.includes(".stay-filter-sidebar { position: static; width: 100%; max-width: 100%;") && styles.includes(".stay-results-layout { height: auto; min-height: 0; display: flex; flex-direction: column;") && styles.includes(".offering-card.scroll-reveal"), "Categories should stack on the left, fit mobile viewports, and listings should animate into view");
             assert(appScript.includes("maxZoom: expanded ? 6 : 5") && appScript.includes("stayMap.invalidateSize({ pan: false });") && appScript.includes("fitCountryBounds();"), "The expanded map should refit after resizing and allow a closer country view");
@@ -201,8 +246,9 @@
             assert(styles.includes(".brand { display: inline-flex; align-items: center; gap: 11px;") && styles.includes("font-size: 27px; font-weight: 760;") && styles.includes(".brand-mark { width: 42px; height: 42px;"), "The Gather wordmark and mark should be more prominent in the header");
             assert(styles.includes("padding: 54px 0 42px;") && styles.includes("margin: 0 0 78px;") && styles.includes("padding: 0 0 80px;"), "Homepage sections should have clear, generous vertical separation");
             assert(styles.includes(".brand-mark { width: 36px; height: 36px;") && styles.includes(".search-panel { margin-bottom: 51px;") && styles.includes(".home-discovery { padding-bottom: 55px;"), "The brand and section spacing should adapt for mobile");
-            assert(markup.includes("styles.css?v=20261202-gather-full-rebuild") && markup.includes("app.js?v=20261202-gather-full-rebuild"), "The updated visual style and app should bypass stale browser caches");
-            assert(markup.includes('<meta name="robots" content="noindex, nofollow">') && markup.includes('src="assets/stays/coron-twin-lagoon.jpg"'), "The presentation site should discourage search indexing and use a local Philippine hero photo");
+            assert(markup.includes("styles.css?v=20261202-destination-photos-5") && markup.includes("app.js?v=20261202-listing-photos-25"), "The updated visual style and app should bypass stale browser caches");
+            assert(markup.includes('<meta name="robots" content="noindex, nofollow">') && markup.includes('src="assets/stays/two-seasons-coron-island.jpg"'), "The presentation site should discourage search indexing and use the supplied Coron photo");
+            assert(!markup.includes('class="photo-credits"'), "The public page should not show a photo-credit disclosure");
           });
           await testAsync("streams real AI replies through the authenticated Supabase proxy", async function () {
             const source = await (await fetch("./supabase-data.js")).text();
@@ -216,7 +262,7 @@
               });
               const chatWindow = frame.contentWindow;
               chatWindow.GATHER_SUPABASE_CONFIG = { url: "https://gather.example", publishableKey: "public-key" };
-              chatWindow.GatherBooking = { DEFAULT_OFFERINGS: [] };
+              chatWindow.GatherBooking = { DEFAULT_OFFERINGS: [], PREVIOUS_DEFAULT_IMAGES: {} };
               chatWindow.supabase = {
                 createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "session-token" } }, error: null }) } })
               };
@@ -371,12 +417,54 @@
             const responses = await Promise.all(api.DEFAULT_OFFERINGS.map((offering) => fetch(offering.image)));
             assert(responses.every((response) => response.ok && response.headers.get("content-type").startsWith("image/jpeg")), "Every starter photo should load as a local JPEG");
           });
+          await testAsync("uses assigned property photos for the destination tiles", async function () {
+            const response = await fetch("./styles.css");
+            assert(response.ok, "The destination tile styles should be available");
+            const styles = await response.text();
+            assert(styles.includes('.destination-manila { background-image: url("assets/stays/manila-bay-sunset.jpg"); }') &&
+              styles.includes('.destination-baguio { background-image: url("assets/stays/baguio-mountain-view.jpg"); }') &&
+              styles.includes('.destination-bohol { background-image: url("assets/stays/bohol-chocolate-hills.jpg"); }') &&
+              styles.includes('.destination-vigan { background-image: url("assets/stays/hotel-luna-courtyard.jpg"); }'),
+            "The four homepage destination tiles should use matching supplied property photos");
+            const photoPaths = [
+              "assets/stays/manila-bay-sunset.jpg",
+              "assets/stays/baguio-mountain-view.jpg",
+              "assets/stays/bohol-chocolate-hills.jpg",
+              "assets/stays/hotel-luna-courtyard.jpg"
+            ];
+            const photos = await Promise.all(photoPaths.map((path) => fetch(path)));
+            assert(photos.every((photo) => photo.ok && photo.headers.get("content-type").startsWith("image/jpeg")), "Each destination tile photo should load as a local JPEG");
+          });
           await testAsync("includes a safe image migration for existing starter stays", async function () {
             const response = await fetch("./supabase-schema.sql");
             assert(response.ok, "The Supabase schema should be available");
             const schema = await response.text();
             assert(schema.includes("where id = 'isla-norte' and image = 'photo-1510414842594-a61c69b5ae57'"), "The schema should update only an unchanged default photo for existing stays");
-            assert(schema.includes("where id = 'luntian-city-hotel' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should update the Peninsula photo only when its destination photo is unchanged");
+            assert(schema.includes("where id = 'luntian-city-hotel' and image = 'assets/stays/peninsula-manila.jpg'"), "The schema should update the Peninsula photo only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'isla-norte' and image = 'assets/stays/siargao-cloud9.jpg'"), "The schema should migrate Isla Cabana only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'amihan-cabin' and image = 'assets/stays/baguio-camp-john-hay.jpg'"), "The schema should migrate The Manor only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'bahay-tala' and image = 'assets/stays/alona-beach-panglao.jpg'"), "The schema should migrate Henann only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'coron-cove' and image = 'assets/stays/coron-twin-lagoon.jpg'"), "The schema should migrate Two Seasons only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'bgc-serviced-suite' and image = 'assets/stays/bgc-burgos-circle.jpg'"), "The schema should migrate Shangri-La only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'vigan-heritage-inn' and image = 'assets/stays/hotel-luna-vigan.jpg'"), "The schema should migrate Hotel Luna only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'tagaytay-farmstay' and image = 'assets/stays/taal-vista-hotel.jpg'"), "The schema should migrate Taal Vista only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'peninsula-makati' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Dusit Thani only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'manila-hotel-ermita' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate The Manila Hotel only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'okada-manila' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Okada only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'discovery-shores-boracay' and image = 'assets/stays/alona-beach-panglao.jpg'"), "The schema should migrate Discovery Shores only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'amorita-bohol' and image = 'assets/stays/alona-beach-panglao.jpg'"), "The schema should migrate Amorita only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'bohol-beach-club' and image = 'assets/stays/alona-beach-panglao.jpg'"), "The schema should migrate Bohol Beach Club only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'shangri-la-mactan' and image = 'assets/stays/alona-beach-panglao.jpg'"), "The schema should migrate Shangri-La Mactan only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'radisson-blu-cebu' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Radisson Blu Cebu only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'seda-cebu' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Seda Cebu only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'anya-tagaytay' and image = 'assets/stays/tagaytay-taal.jpg'"), "The schema should migrate Anya only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'lagen-island-el-nido' and image = 'assets/stays/coron-twin-lagoon.jpg'"), "The schema should migrate Lagen Island only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'dusit-davao' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Dusit Thani Residence Davao only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'seda-centrio-cdo' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Seda Centrio only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'las-casas-bataan' and image = 'assets/stays/vigan-calle-crisologo.jpg'"), "The schema should migrate Las Casas only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'richmonde-iloilo' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Richmonde only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'crimson-filinvest' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Crimson Hotel only when its old default photo is unchanged");
+            assert(schema.includes("where id = 'belmont-manila' and image = 'assets/stays/makati-skyline.jpg'"), "The schema should migrate Belmont only when its old default photo is unchanged");
             assert(schema.includes("where id = 'vigan-heritage-inn' and image = 'assets/stays/vigan-calle-crisologo.jpg'"), "The schema should update the Hotel Luna photo only when its destination photo is unchanged");
             assert(schema.includes("where id = 'tagaytay-farmstay' and image = 'assets/stays/tagaytay-taal.jpg'"), "The schema should update the Taal Vista photo only when its destination photo is unchanged");
             assert(schema.includes("'assets/stays/siargao-cloud9.jpg'"), "The schema should seed the local destination photo");

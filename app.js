@@ -24,6 +24,7 @@
   const today = Booking.toDateString(new Date());
   const minDate = Booking.addDays(today, 1);
   let activeTab = "home";
+  let selectedOfferingId = null;
   let selectedCategory = "All stays";
   let searchTerm = "";
   let sortMode = "recommended";
@@ -32,6 +33,9 @@
   let minRating = 0;
   let searchCheckin = minDate;
   let searchCheckout = Booking.addDays(minDate, 4);
+  let searchAdults = 2;
+  let searchChildren = 0;
+  let searchRooms = 1;
   let searchGuests = 2;
   const initialSearchParams = new URLSearchParams(window.location.search);
   const initialCheckin = initialSearchParams.get("checkin");
@@ -44,8 +48,23 @@
   if (initialCheckout && Booking.parseDate(initialCheckout) && initialCheckout > searchCheckin) {
     searchCheckout = initialCheckout;
   }
-  if (Number.isInteger(initialGuests) && initialGuests >= 1 && initialGuests <= 20) searchGuests = initialGuests;
+  if (Number.isInteger(initialGuests) && initialGuests >= 1 && initialGuests <= 20) searchAdults = initialGuests;
+  const initialAdults = Number(initialSearchParams.get("adults"));
+  const initialChildren = Number(initialSearchParams.get("children"));
+  const initialRooms = Number(initialSearchParams.get("rooms"));
+  if (Number.isInteger(initialAdults) && initialAdults >= 1 && initialAdults <= 20 &&
+      Number.isInteger(initialChildren) && initialChildren >= 0 && initialAdults + initialChildren <= 20) {
+    searchAdults = initialAdults;
+    searchChildren = initialChildren;
+  }
+  if (Number.isInteger(initialRooms) && initialRooms >= 1 && initialRooms <= 8) searchRooms = initialRooms;
+  searchGuests = searchAdults + searchChildren;
   searchTerm = (initialSearchParams.get("destination") || "").trim().slice(0, 100);
+  const initialCalendarDate = Booking.parseDate(searchCheckin);
+  let calendarMonth = new Date(initialCalendarDate.getFullYear(), initialCalendarDate.getMonth(), 1);
+  let draftCheckin = "";
+  let draftCheckout = "";
+  let selectingCheckout = false;
   let activeOfferingId = null;
   let editingOfferingId = null;
   let authIntent = null;
@@ -73,20 +92,192 @@
   }
   const searchForms = $$(".stay-search-form");
 
+  function occupancyMarkup(prefix) {
+    return `<span class="field-label">OCCUPANCY</span>
+      <button class="occupancy-trigger" type="button" data-occupancy-toggle="${prefix}" aria-expanded="false" aria-controls="occupancy-popover-${prefix}">
+        <svg class="occupancy-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"></circle><path d="M5 21v-2a7 7 0 0 1 14 0v2"></path></svg>
+        <span class="occupancy-summary" data-occupancy-summary></span><span class="occupancy-chevron" aria-hidden="true">⌄</span>
+      </button>
+      <div class="occupancy-popover" id="occupancy-popover-${prefix}" role="group" aria-label="Choose adults, children, and rooms" hidden>
+        ${[["adults", "Adults", "At least one adult"], ["children", "Children", "Ages 0–17"], ["rooms", "Rooms", ""]].map(([key, label, hint]) => `
+          <div class="occupancy-row" data-occupancy-row="${key}">
+            <div class="occupancy-label"><strong>${label}</strong>${hint ? `<small>${hint}</small>` : ""}</div>
+            <div class="occupancy-stepper">
+              <button type="button" data-occupancy-change="${key}" data-step="-1" aria-label="Remove one ${label.toLowerCase()}">−</button>
+              <output data-occupancy-count="${key}" aria-live="polite"></output>
+              <button type="button" data-occupancy-change="${key}" data-step="1" aria-label="Add one ${label.toLowerCase()}">+</button>
+            </div>
+          </div>`).join("")}
+        <button class="occupancy-done" type="button" data-occupancy-done="${prefix}">Done</button>
+      </div>`;
+  }
+
+  function occupancyDetails() {
+    return `${searchAdults} ${searchAdults === 1 ? "adult" : "adults"}, ${searchChildren} ${searchChildren === 1 ? "child" : "children"}, ${searchRooms} ${searchRooms === 1 ? "room" : "rooms"}`;
+  }
+
+  function dateRangeMarkup(prefix) {
+    return `<span class="field-label">DATES</span>
+      <button class="date-range-trigger" type="button" data-date-toggle="${prefix}" aria-expanded="false" aria-controls="date-picker-${prefix}">
+        <svg class="date-range-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M16 3v4M8 3v4M3 10h18"></path></svg>
+        <span class="date-range-summary" data-date-summary></span><span class="date-range-chevron" aria-hidden="true">⌄</span>
+      </button>
+      <div class="date-picker-popover" id="date-picker-${prefix}" role="dialog" aria-modal="false" aria-label="Select check-in and check-out dates" hidden></div>`;
+  }
+
+  function renderSearchControls(scope) {
+    const root = scope || document;
+    $$("[data-occupancy-control]", root).forEach((control) => {
+      control.innerHTML = occupancyMarkup(control.dataset.occupancyControl);
+    });
+    $$("[data-date-range-control]", root).forEach((control) => {
+      control.innerHTML = dateRangeMarkup(control.dataset.dateRangeControl);
+    });
+  }
+
+  function formatShortDate(dateString) {
+    const date = Booking.parseDate(dateString);
+    return date ? new Intl.DateTimeFormat("en-PH", { month: "short", day: "numeric" }).format(date) : "";
+  }
+
+  function renderCalendarMonth(monthOffset) {
+    const month = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + monthOffset, 1);
+    const year = month.getFullYear();
+    const monthIndex = month.getMonth();
+    const firstWeekday = month.getDay();
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    const label = new Intl.DateTimeFormat("en-PH", { month: "long", year: "numeric" }).format(month);
+    const weekdayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let markup = `<section class="date-calendar-month" aria-label="${label}"><h3>${label}</h3><div class="date-weekday-row">${weekdayLabels.map((day) => `<span>${day}</span>`).join("")}</div><div class="date-day-grid">`;
+    for (let blank = 0; blank < firstWeekday; blank += 1) markup += '<span class="date-day-spacer" aria-hidden="true"></span>';
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dateString = Booking.toDateString(new Date(year, monthIndex, day));
+      const isStart = dateString === draftCheckin;
+      const isEnd = dateString === draftCheckout;
+      const inRange = draftCheckin && draftCheckout && dateString > draftCheckin && dateString < draftCheckout;
+      const isToday = dateString === today;
+      const classes = ["date-day"];
+      if (isStart) classes.push("range-start");
+      if (isEnd) classes.push("range-end");
+      if (inRange) classes.push("in-range");
+      if (isToday) classes.push("is-today");
+      markup += `<button class="${classes.join(" ")}" type="button" data-date-value="${dateString}" aria-label="${escapeHtml(prettyDate(dateString, { month: "long", day: "numeric", year: "numeric" }))}" aria-pressed="${isStart || isEnd}"${dateString < minDate ? " disabled" : ""}>${day}</button>`;
+    }
+    return `${markup}</div></section>`;
+  }
+
+  function renderDatePicker(control) {
+    const popover = $(".date-picker-popover", control);
+    if (!popover) return;
+    const minMonth = Booking.parseDate(minDate);
+    const canGoBack = calendarMonth.getFullYear() > minMonth.getFullYear() ||
+      (calendarMonth.getFullYear() === minMonth.getFullYear() && calendarMonth.getMonth() > minMonth.getMonth());
+    const selectionText = draftCheckin && draftCheckout
+      ? `${formatShortDate(draftCheckin)} – ${formatShortDate(draftCheckout)}`
+      : draftCheckin ? `Check out after ${formatShortDate(draftCheckin)}` : "Choose your check-in date";
+    popover.innerHTML = `<div class="date-picker-heading"><div><p class="eyebrow">YOUR STAY</p><strong>Select your dates</strong></div><div class="date-month-controls"><button type="button" data-date-month-step="-1" aria-label="Previous month"${canGoBack ? "" : " disabled"}>‹</button><button type="button" data-date-month-step="1" aria-label="Next month">›</button></div></div>
+      <div class="date-calendar-months">${renderCalendarMonth(0)}${renderCalendarMonth(1)}</div>
+      <div class="date-picker-footer"><span role="status">${selectionText}</span><button type="button" class="date-picker-done" data-date-done="${control.dataset.dateRangeControl}"${draftCheckin && draftCheckout ? "" : " disabled"}>Done</button></div>`;
+  }
+
+  function syncDateRangeControls(scope) {
+    const controls = scope ? $$("[data-date-range-control]", scope) : $$("[data-date-range-control]");
+    controls.forEach((control) => {
+      const summary = $("[data-date-summary]", control);
+      if (summary) {
+        summary.textContent = `${formatShortDate(searchCheckin)} – ${formatShortDate(searchCheckout)}`;
+        const trigger = $("[data-date-toggle]", control);
+        if (trigger) trigger.setAttribute("aria-label", `Dates: ${formatShortDate(searchCheckin)} to ${formatShortDate(searchCheckout)}`);
+      }
+      const popover = $(".date-picker-popover:not([hidden])", control);
+      if (popover) renderDatePicker(control);
+    });
+  }
+
+  function closeDatePicker(popover, commit, restoreFocus) {
+    if (!popover) return;
+    if (commit && draftCheckin && draftCheckout && draftCheckin >= minDate && draftCheckout > draftCheckin) {
+      searchCheckin = draftCheckin;
+      searchCheckout = draftCheckout;
+      const selectedDate = Booking.parseDate(searchCheckin);
+      calendarMonth = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+    }
+    popover.hidden = true;
+    const trigger = $(`[aria-controls="${popover.id}"]`);
+    if (trigger) {
+      trigger.setAttribute("aria-expanded", "false");
+      if (restoreFocus) trigger.focus();
+    }
+    if (commit) {
+      syncSearchForms();
+      if (activeTab === "place") {
+        const message = $("#place-availability-message");
+        const requestButton = $("#place-request-booking");
+        if (message) {
+          message.textContent = "Check your updated dates to see whether this stay is available.";
+          message.classList.remove("is-available", "is-unavailable");
+        }
+        if (requestButton) requestButton.disabled = true;
+      }
+    }
+  }
+
+  function syncOccupancyControls(scope) {
+    const controls = scope ? $$("[data-occupancy-control]", scope) : $$("[data-occupancy-control]");
+    controls.forEach((control) => {
+      const summary = $("[data-occupancy-summary]", control);
+      if (summary) {
+        summary.textContent = `${searchAdults} ${searchAdults === 1 ? "adult" : "adults"} · ${searchChildren} ${searchChildren === 1 ? "child" : "children"} · ${searchRooms} ${searchRooms === 1 ? "room" : "rooms"}`;
+      }
+      const values = { adults: searchAdults, children: searchChildren, rooms: searchRooms };
+      Object.keys(values).forEach((key) => {
+        const output = $(`[data-occupancy-count="${key}"]`, control);
+        if (output) output.value = String(values[key]);
+      });
+      $$("[data-occupancy-change]", control).forEach((button) => {
+        const key = button.dataset.occupancyChange;
+        const value = values[key];
+        const step = Number(button.dataset.step);
+        const minimum = key === "children" ? 0 : 1;
+        const maximum = key === "rooms" ? 8 : 20;
+        button.disabled = step < 0
+          ? value <= minimum
+          : value >= maximum || (key !== "rooms" && searchGuests >= 20);
+      });
+    });
+  }
+
+  function closeOccupancyPopover(popover, restoreFocus) {
+    if (!popover) return;
+    popover.hidden = true;
+    const trigger = $(`[aria-controls="${popover.id}"]`);
+    if (!trigger) return;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus();
+  }
+
+  function updatePlaceAvailability(offering, checkin, checkout, guests) {
+    const message = $("#place-availability-message");
+    const requestButton = $("#place-request-booking");
+    if (!message || !requestButton) return;
+    const available = Booking.isAvailable(offering, checkin, checkout,
+      state.bookings.concat(state.unavailableDates), guests);
+    message.textContent = available
+      ? "These dates appear available. Confirm final availability and terms directly with the property."
+      : "This stay may not be available for these dates or guest count. Try different dates or choose another place.";
+    message.classList.toggle("is-available", available);
+    message.classList.toggle("is-unavailable", !available);
+    requestButton.disabled = !available;
+  }
+
+  renderSearchControls(document);
+
   function syncSearchForms() {
     searchForms.forEach((form) => {
       $('[data-search-field="destination"]', form).value = searchTerm;
-      $('[data-search-field="checkin"]', form).value = searchCheckin;
-      $('[data-search-field="checkin"]', form).min = minDate;
-      $('[data-search-field="checkout"]', form).value = searchCheckout;
-      $('[data-search-field="checkout"]', form).min = Booking.addDays(searchCheckin, 1);
-      const guestSelect = $('[data-search-field="guests"]', form);
-      const customGuestCount = $('[data-search-field="custom-guests"]', form);
-      guestSelect.value = searchGuests > 8 ? "custom" : String(searchGuests);
-      customGuestCount.value = searchGuests > 8 ? String(searchGuests) : "";
-      customGuestCount.hidden = searchGuests <= 8;
-      customGuestCount.required = searchGuests > 8;
     });
+    syncOccupancyControls();
+    syncDateRangeControls();
   }
   syncSearchForms();
 
@@ -128,9 +319,31 @@
 
   function offeringPhotoAlt(offering) {
     const propertyPhotos = {
-      "assets/stays/peninsula-manila.jpg": "The Peninsula Manila in Makati City",
-      "assets/stays/hotel-luna-vigan.jpg": "Hotel Luna in Vigan",
-      "assets/stays/taal-vista-hotel.jpg": "Taal Vista Hotel in Tagaytay"
+      "assets/stays/isla-cabana-resort.jpg": "Isla Cabana Resort in Siargao",
+      "assets/stays/the-manor-camp-john-hay.jpg": "The Manor at Camp John Hay in Baguio",
+      "assets/stays/henann-resort-alona-beach.jpg": "Henann Resort Alona Beach in Panglao",
+      "assets/stays/two-seasons-coron-island.jpg": "Two Seasons Coron Island Resort in Palawan",
+      "assets/stays/the-peninsula-manila-lobby.jpg": "Lobby of The Peninsula Manila in Makati City",
+      "assets/stays/shangri-la-the-fort.jpg": "Shangri-La The Fort in Bonifacio Global City",
+      "assets/stays/hotel-luna-courtyard.jpg": "Courtyard dining area at Hotel Luna in Vigan",
+      "assets/stays/taal-vista-hotel-exterior.jpg": "Taal Vista Hotel exterior in Tagaytay",
+      "assets/stays/dusit-thani-manila.jpg": "Dusit Thani Manila at dusk",
+      "assets/stays/the-manila-hotel.jpg": "The Manila Hotel exterior at night",
+      "assets/stays/okada-manila.jpg": "Okada Manila resort complex in Parañaque",
+      "assets/stays/discovery-shores-boracay.jpg": "Discovery Shores Boracay resort and pool",
+      "assets/stays/amorita-resort.jpg": "Amorita Resort pool at dusk on Panglao Island",
+      "assets/stays/bohol-beach-club.jpg": "Bohol Beach Club grounds and beachfront on Panglao Island",
+      "assets/stays/shangri-la-mactan-cebu.jpg": "Shangri-La Mactan resort pool and seaside grounds",
+      "assets/stays/radisson-blu-cebu.jpg": "Radisson Blu Cebu tower at night",
+      "assets/stays/seda-ayala-center-cebu.jpg": "Seda Ayala Center Cebu in Cebu Business Park",
+      "assets/stays/anya-resort-tagaytay.jpg": "Anya Resort Tagaytay entrance",
+      "assets/stays/lagen-island-el-nido.jpg": "El Nido Resorts Lagen Island pool and cottages",
+      "assets/stays/dusit-thani-residence-davao.jpg": "Dusit Thani Residence Davao hotel exterior",
+      "assets/stays/seda-centrio-cdo.jpg": "Seda Centrio hotel pool in Cagayan de Oro",
+      "assets/stays/las-casas-bataan.jpg": "Las Casas Filipinas de Acuzar heritage buildings in Bagac",
+      "assets/stays/richmonde-hotel-iloilo.jpg": "Richmonde Hotel Iloilo rooftop pool and hotel",
+      "assets/stays/crimson-hotel-filinvest.jpg": "Crimson Hotel Filinvest City pool and tower",
+      "assets/stays/belmont-hotel-manila.jpg": "Belmont Hotel Manila pool at dusk"
     };
     return propertyPhotos[offering.image] || `Representative destination photo for ${offering.location}`;
   }
@@ -193,6 +406,10 @@
   }
 
   function navigate(tab, updateLocation) {
+    if (tab === "place" && !state.offerings.some((offering) => offering.id === selectedOfferingId)) {
+      tab = "search";
+      selectedOfferingId = null;
+    }
     if (tab === "bookings" && !currentUser) {
       openAuthModal("signin", "guest", { type: "bookings" });
       return;
@@ -202,14 +419,20 @@
       return;
     }
     activeTab = tab;
+    document.title = tab === "place"
+      ? `${state.offerings.find((offering) => offering.id === selectedOfferingId).name} — Gather`
+      : "Gather — Places that feel like somewhere";
     const nextUrl = new URL(window.location.href);
-    if (tab === "search") {
+    if (tab === "search" || tab === "place") {
       nextUrl.searchParams.set("destination", searchTerm);
       nextUrl.searchParams.set("checkin", searchCheckin);
       nextUrl.searchParams.set("checkout", searchCheckout);
       nextUrl.searchParams.set("guests", String(searchGuests));
+      nextUrl.searchParams.set("adults", String(searchAdults));
+      nextUrl.searchParams.set("children", String(searchChildren));
+      nextUrl.searchParams.set("rooms", String(searchRooms));
     }
-    nextUrl.hash = tab;
+    nextUrl.hash = tab === "place" ? `place/${encodeURIComponent(selectedOfferingId)}` : tab;
     if (updateLocation !== false && nextUrl.href !== window.location.href) {
       window.history.pushState(null, "", nextUrl);
     }
@@ -219,7 +442,7 @@
       view.hidden = !active;
     });
     $$(".nav-link[data-tab-link]").forEach((link) => {
-      const active = link.dataset.tabLink === tab;
+      const active = link.dataset.tabLink === (tab === "place" ? "search" : tab);
       link.classList.toggle("active", active);
       if (active) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
@@ -231,6 +454,7 @@
       window.requestAnimationFrame(() => stayMap && stayMap.invalidateSize({ pan: false }));
     }
     if (tab === "home") renderFeaturedOfferings();
+    if (tab === "place") renderPlaceDetails(state.offerings.find((offering) => offering.id === selectedOfferingId));
     if (tab === "bookings") renderBookings();
     if (tab === "manage") renderManager();
     $("#account-dropdown").classList.add("hidden");
@@ -416,7 +640,7 @@
     return `
       <article class="offering-card">
         <div class="card-photo-wrap">
-          <button type="button" class="photo-button" data-open-offering="${escapeHtml(offering.id)}" aria-label="View ${escapeHtml(offering.name)} and dates">
+          <button type="button" class="photo-button" data-open-offering="${escapeHtml(offering.id)}" aria-label="View details for ${escapeHtml(offering.name)}">
             <img class="card-photo" src="${photoUrl(offering.image)}" alt="${escapeHtml(offeringPhotoAlt(offering))}" loading="lazy">
           </button>
           <span class="card-badge">${escapeHtml(offering.badge || offering.category)}</span>
@@ -432,7 +656,7 @@
           </div>
           <div class="offering-bottom">
             <span class="review-copy"><strong>${Number(offering.reviews) > 0 ? `${Number(offering.reviews)} Gather reviews` : "A Gather listing"}</strong><small>${Number(offering.reviews) > 0 ? "Guest feedback" : "Rates and details need confirmation"}</small></span>
-            <div class="price-action"><span class="price"><small>From </small>${money(offering.price)}<small> / night</small></span><button type="button" class="card-dates-button" data-open-offering="${escapeHtml(offering.id)}">View stay <span aria-hidden="true">→</span></button></div>
+            <div class="price-action"><span class="price"><small>From </small>${money(offering.price)}<small> / night</small></span><button type="button" class="card-dates-button" data-open-offering="${escapeHtml(offering.id)}">View details <span aria-hidden="true">→</span></button></div>
             <div class="stay-card-dates">${escapeHtml(stayDates(searchCheckin, searchCheckout))} <span>· ${Booking.getNights(searchCheckin, searchCheckout)} nights</span></div>
           </div>
         </div>
@@ -474,7 +698,7 @@
     elements.grid.innerHTML = filtered.map(renderOfferingCard).join("");
     observeOfferingsOnScroll(elements.grid);
     $("#results-count").innerHTML = `<strong>${filtered.length}</strong> ${filtered.length === 1 ? "place" : "places"} match your search`;
-    $("#results-dates").textContent = `${stayDates(searchCheckin, searchCheckout)} · ${searchGuests} ${searchGuests === 1 ? "guest" : "guests"}`;
+    $("#results-dates").textContent = `${stayDates(searchCheckin, searchCheckout)} · ${occupancyDetails()}`;
     $("#empty-offerings").classList.toggle("hidden", filtered.length > 0);
     if (selectedCategory === "Favorites") {
       $("#empty-offerings h3").textContent = state.favorites.length
@@ -487,6 +711,109 @@
       $("#empty-offerings h3").textContent = "No places for those dates";
       $("#empty-offerings p").textContent = "Try a different destination, guest count, or check-in date.";
     }
+  }
+
+  function renderPlaceDetails(offering) {
+    const container = $("#place-detail-content");
+    if (!container || !offering) return;
+    const guests = searchGuests;
+    const guestLimit = Number(offering.guests) || 1;
+    const available = Booking.isAvailable(offering, searchCheckin, searchCheckout,
+      state.bookings.concat(state.unavailableDates), guests);
+    const amenities = (offering.amenities || []).filter(Boolean);
+    const reviewCount = Number(offering.reviews) || 0;
+    const rating = Number(offering.rating);
+    const availabilityMessage = available
+      ? "These dates appear available. Confirm final availability and terms directly with the property."
+      : "This stay may not be available for these dates or guest count. Try different dates or choose another place.";
+
+    container.innerHTML = `
+      <nav class="place-breadcrumb" aria-label="Breadcrumb">
+        <button class="place-back-link" type="button" data-tab-link="search"><span aria-hidden="true">←</span> All stays</button>
+        <span aria-hidden="true">›</span><span>Philippines</span><span aria-hidden="true">›</span><span>${escapeHtml(offering.location)}</span>
+      </nav>
+      <header class="place-heading">
+        <div><p class="eyebrow">${escapeHtml(offering.badge || offering.category)}</p><h1 id="place-title">${escapeHtml(offering.name)}</h1>
+          <p class="place-location">${escapeHtml(offering.location)}${reviewCount > 0 && Number.isFinite(rating) ? ` <span aria-hidden="true">·</span> <strong>★ ${rating.toFixed(1)}</strong> (${reviewCount} ${reviewCount === 1 ? "review" : "reviews"})` : ""}</p>
+        </div>
+        <button class="favorite-button place-favorite${state.favorites.includes(offering.id) ? " saved" : ""}" type="button" data-favorite="${escapeHtml(offering.id)}" aria-label="${state.favorites.includes(offering.id) ? "Remove" : "Save"} ${escapeHtml(offering.name)} ${state.favorites.includes(offering.id) ? "from" : "to"} favorites" aria-pressed="${state.favorites.includes(offering.id)}">${state.favorites.includes(offering.id) ? "♥" : "♡"}</button>
+      </header>
+      <div class="place-gallery">
+        <img src="${photoUrl(offering.image, 1400)}" alt="${escapeHtml(offeringPhotoAlt(offering))}">
+        <span class="place-gallery-label">${escapeHtml(offering.category)} <span aria-hidden="true">·</span> Philippines</span>
+      </div>
+      <nav class="place-section-nav" aria-label="On this page">
+        <button type="button" data-place-scroll="place-overview">Overview</button><button type="button" data-place-scroll="place-about">About</button><button type="button" data-place-scroll="place-facilities">Facilities</button><button type="button" data-place-scroll="place-availability">Availability</button><button type="button" data-place-scroll="place-reviews">Reviews</button>
+      </nav>
+      <div class="place-layout">
+        <div class="place-main">
+          <section class="place-section" id="place-overview" aria-labelledby="place-highlights-title">
+            <div class="place-section-heading"><p class="eyebrow">A GOOD PLACE TO LAND</p><h2 id="place-highlights-title">The highlights</h2></div>
+            <div class="place-highlights">
+              <article><span aria-hidden="true">⌂</span><div><strong>${escapeHtml(offering.category)}</strong><small>Stay type</small></div></article>
+              <article><svg class="place-capacity-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"></circle><path d="M5 21v-2a7 7 0 0 1 14 0v2"></path></svg><div><strong>Up to ${guestLimit} ${guestLimit === 1 ? "guest" : "guests"}</strong><small>Guest capacity</small></div></article>
+              <article><span aria-hidden="true">▦</span><div><strong>${Number(offering.bedrooms || 1)} bedroom${Number(offering.bedrooms || 1) === 1 ? "" : "s"} · ${Number(offering.bathrooms || 1)} bath${Number(offering.bathrooms || 1) === 1 ? "" : "s"}</strong><small>Property layout</small></div></article>
+            </div>
+          </section>
+          <section class="place-section place-about" id="place-about" aria-labelledby="place-about-title">
+            <div class="place-section-heading"><p class="eyebrow">A LITTLE MORE ABOUT IT</p><h2 id="place-about-title">About this place</h2></div>
+            <p>${escapeHtml(offering.description || "Contact the property for more information about this stay.")}</p>
+            <p class="place-detail-note">Rates and availability shown on Gather are estimates. Please confirm current details directly with the property.</p>
+          </section>
+          <section class="place-section" id="place-facilities" aria-labelledby="place-facilities-title">
+            <div class="place-section-heading"><p class="eyebrow">WHAT'S INCLUDED</p><h2 id="place-facilities-title">Facilities &amp; amenities</h2></div>
+            ${amenities.length
+              ? `<ul class="place-amenities">${amenities.map((amenity) => `<li><span aria-hidden="true">✓</span>${escapeHtml(amenity)}</li>`).join("")}</ul>`
+              : `<p class="place-detail-note">Facility details haven’t been added yet. Contact the property to confirm what’s available during your stay.</p>`}
+          </section>
+          <section class="place-section place-reviews" id="place-reviews" aria-labelledby="place-reviews-title">
+            <div class="place-section-heading"><p class="eyebrow">GUEST EXPERIENCES</p><h2 id="place-reviews-title">Reviews</h2></div>
+            ${reviewCount > 0 && Number.isFinite(rating)
+              ? `<p class="place-rating-summary"><strong>★ ${rating.toFixed(1)}</strong><span>Based on ${reviewCount} ${reviewCount === 1 ? "Gather review" : "Gather reviews"}</span></p>`
+              : `<p class="place-detail-note">There are no Gather reviews for this place yet.</p>`}
+          </section>
+        </div>
+        <aside class="place-booking-card" id="place-availability" aria-labelledby="place-availability-title">
+          <p class="eyebrow">PLAN YOUR STAY</p>
+          <h2 id="place-availability-title">Check dates &amp; price</h2>
+          <p class="place-price"><strong>${money(offering.price)}</strong><span> / night</span></p>
+          <form id="place-availability-form">
+            <div class="place-date-control" data-date-range-control="place"></div>
+            <div class="place-occupancy-control" data-occupancy-control="place"></div>
+            <button class="button button-outline place-check-button" type="submit">Check availability</button>
+          </form>
+          <p class="place-availability-message${available ? " is-available" : " is-unavailable"}" id="place-availability-message" role="status">${availabilityMessage}</p>
+          <button class="button button-dark place-request-button" id="place-request-booking" type="button" data-request-place-booking="${escapeHtml(offering.id)}"${available ? "" : " disabled"}>Continue to booking request <span aria-hidden="true">→</span></button>
+          <p class="place-booking-disclosure">No payment is collected here. Your request is saved in Gather; contact the property to confirm your reservation and room arrangements.</p>
+        </aside>
+      </div>
+      <footer class="page-footer place-footer"><a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a><span>Stay somewhere that stays with you.</span><button type="button" class="place-back-link" data-tab-link="search">Browse more places <span aria-hidden="true">→</span></button></footer>
+    `;
+
+    renderSearchControls(container);
+    syncOccupancyControls(container);
+    syncDateRangeControls(container);
+    const availabilityForm = $("#place-availability-form");
+    $$("[data-place-scroll]", container).forEach((button) => {
+      button.addEventListener("click", () => {
+        const section = document.getElementById(button.dataset.placeScroll);
+        if (section) section.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    availabilityForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const selectedGuests = searchGuests;
+      const checkin = searchCheckin;
+      const checkout = searchCheckout;
+      if (checkout <= checkin) {
+        showToast("Choose a check-out date after check-in.");
+        return;
+      }
+      searchCheckin = checkin;
+      searchCheckout = checkout;
+      syncSearchForms();
+      updatePlaceAvailability(offering, checkin, checkout, selectedGuests);
+    });
   }
 
   function renderStayMap(offerings) {
@@ -874,6 +1201,8 @@
       }
       if (Number.isInteger(chatPreferences.guests) && chatPreferences.guests >= 1 && chatPreferences.guests <= 20) {
         searchGuests = chatPreferences.guests;
+        searchAdults = chatPreferences.guests;
+        searchChildren = 0;
       }
       window.GatherChatBookingPreferences = null;
       syncSearchForms();
@@ -901,6 +1230,12 @@
     elements.modal.setAttribute("aria-hidden", "false");
     document.body.classList.add("modal-open");
     $("#booking-form").addEventListener("submit", submitBooking);
+    $('select[name="guests"]', $("#booking-form")).addEventListener("change", (event) => {
+      searchGuests = Number(event.currentTarget.value);
+      searchAdults = Math.min(searchAdults, searchGuests);
+      searchChildren = searchGuests - searchAdults;
+      syncSearchForms();
+    });
     ["booking-checkin", "booking-checkout"].forEach((id) => {
       $(`#${id}`).addEventListener("change", (event) => {
         const start = $("#booking-checkin");
@@ -927,9 +1262,11 @@
     const checkout = $("#booking-checkout").value;
     const nights = Booking.getNights(checkin, checkout);
     const guests = Number(formData.get("guests"));
+    const occupancyNote = `Occupancy requested: ${occupancyDetails()}.`;
+    const guestNote = String(formData.get("notes") || "").trim();
     const confirmed = await requestConfirmation({
       title: "Save this booking request?",
-      message: `Save a request for ${stayDates(checkin, checkout)} at ${offering ? offering.name : "this property"} for ${nights} ${nights === 1 ? "night" : "nights"} and ${guests} ${guests === 1 ? "guest" : "guests"}? Estimated total: ${money(Number(offering && offering.price) * nights)}. This request is saved in Gather, not sent to the property. Contact the property directly to confirm availability and terms.`,
+      message: `Save a request for ${stayDates(checkin, checkout)} at ${offering ? offering.name : "this property"} for ${nights} ${nights === 1 ? "night" : "nights"} and ${guests} ${guests === 1 ? "guest" : "guests"} (${occupancyDetails()})? Estimated total: ${money(Number(offering && offering.price) * nights)}. This request is saved in Gather, not sent to the property. Contact the property directly to confirm availability and terms.`,
       confirmLabel: "Save request"
     });
     if (!confirmed) return;
@@ -939,7 +1276,7 @@
       booking = await GatherData.createBooking({
         offeringId: activeOfferingId, checkin: $("#booking-checkin").value,
         checkout: $("#booking-checkout").value, guests: formData.get("guests"),
-        notes: formData.get("notes")
+        notes: [occupancyNote, guestNote].filter(Boolean).join("\n")
       });
     } catch (caught) {
       error.textContent = caught.message;
@@ -1282,33 +1619,16 @@
     renderFeaturedOfferings();
     renderBookings();
     renderManager();
-  }
-
-  function updateSearchDates(form) {
-    const checkin = $('[data-search-field="checkin"]', form);
-    const checkout = $('[data-search-field="checkout"]', form);
-    checkin.min = minDate;
-    if (checkin.value < minDate) checkin.value = minDate;
-    checkout.min = Booking.addDays(checkin.value, 1);
-    if (!Booking.parseDate(checkout.value) || checkout.value <= checkin.value) checkout.value = Booking.addDays(checkin.value, 1);
+    if (activeTab === "place") {
+      const selectedOffering = state.offerings.find((offering) => offering.id === selectedOfferingId);
+      if (selectedOffering) renderPlaceDetails(selectedOffering);
+      else navigate("search");
+    }
   }
 
   searchForms.forEach((form) => {
-    $('[data-search-field="checkin"]', form).addEventListener("change", () => updateSearchDates(form));
-    $('[data-search-field="guests"]', form).addEventListener("change", (event) => {
-      const customGuestCount = $('[data-search-field="custom-guests"]', form);
-      const isCustom = event.currentTarget.value === "custom";
-      customGuestCount.hidden = !isCustom;
-      customGuestCount.required = isCustom;
-      if (isCustom && !customGuestCount.value) customGuestCount.value = "9";
-    });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      updateSearchDates(form);
-      searchCheckin = $('[data-search-field="checkin"]', form).value;
-      searchCheckout = $('[data-search-field="checkout"]', form).value;
-      const selectedGuests = $('[data-search-field="guests"]', form).value;
-      searchGuests = Booking.getSearchGuestCount(selectedGuests, $('[data-search-field="custom-guests"]', form).value);
       searchTerm = $('[data-search-field="destination"]', form).value.trim();
       selectedCategory = "All stays";
       syncSearchForms();
@@ -1399,7 +1719,10 @@
     maxPrice = 50000;
     minRating = 0;
     searchTerm = "";
-    searchGuests = 2;
+    searchAdults = 2;
+    searchChildren = 0;
+    searchRooms = 1;
+    searchGuests = searchAdults + searchChildren;
     selectedCategory = "All stays";
     syncSearchForms();
     renderCategories();
@@ -1411,6 +1734,96 @@
     navigate("search");
   }));
   document.addEventListener("click", async (event) => {
+    if (!event.target.closest("[data-date-range-control]")) {
+      $$(".date-picker-popover:not([hidden])").forEach((popover) => closeDatePicker(popover, false, false));
+    }
+    if (!event.target.closest("[data-occupancy-control]")) {
+      $$(".occupancy-popover:not([hidden])").forEach((popover) => closeOccupancyPopover(popover, false));
+    }
+    const dateToggle = event.target.closest("[data-date-toggle]");
+    if (dateToggle) {
+      const control = dateToggle.closest("[data-date-range-control]");
+      const popover = $(".date-picker-popover", control);
+      const isOpen = !popover.hidden;
+      $$(".date-picker-popover:not([hidden])").forEach((openPopover) => closeDatePicker(openPopover, false, false));
+      if (!isOpen) {
+        draftCheckin = searchCheckin;
+        draftCheckout = searchCheckout;
+        selectingCheckout = false;
+        const selectedDate = Booking.parseDate(searchCheckin);
+        calendarMonth = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+        popover.hidden = false;
+        dateToggle.setAttribute("aria-expanded", "true");
+        renderDatePicker(control);
+      }
+      return;
+    }
+    const dateMonthStep = event.target.closest("[data-date-month-step]");
+    if (dateMonthStep) {
+      const control = dateMonthStep.closest("[data-date-range-control]");
+      const step = Number(dateMonthStep.dataset.dateMonthStep);
+      const minMonth = Booking.parseDate(minDate);
+      const previousMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + step, 1);
+      if (step > 0 || previousMonth.getFullYear() > minMonth.getFullYear() ||
+          (previousMonth.getFullYear() === minMonth.getFullYear() && previousMonth.getMonth() >= minMonth.getMonth())) {
+        calendarMonth = previousMonth;
+        renderDatePicker(control);
+      }
+      return;
+    }
+    const dateChoice = event.target.closest("[data-date-value]");
+    if (dateChoice) {
+      const control = dateChoice.closest("[data-date-range-control]");
+      const selectedDate = dateChoice.dataset.dateValue;
+      if (!draftCheckin || !selectingCheckout || selectedDate <= draftCheckin) {
+        draftCheckin = selectedDate;
+        draftCheckout = "";
+        selectingCheckout = true;
+      } else {
+        draftCheckout = selectedDate;
+        selectingCheckout = false;
+      }
+      renderDatePicker(control);
+      return;
+    }
+    const dateDone = event.target.closest("[data-date-done]");
+    if (dateDone) {
+      closeDatePicker(document.getElementById(`date-picker-${dateDone.dataset.dateDone}`), true, true);
+      return;
+    }
+    const occupancyToggle = event.target.closest("[data-occupancy-toggle]");
+    if (occupancyToggle) {
+      const popover = document.getElementById(`occupancy-popover-${occupancyToggle.dataset.occupancyToggle}`);
+      if (!popover) return;
+      const isOpen = !popover.hidden;
+      $$(".occupancy-popover:not([hidden])").forEach((openPopover) => closeOccupancyPopover(openPopover, false));
+      if (!isOpen) {
+        popover.hidden = false;
+        occupancyToggle.setAttribute("aria-expanded", "true");
+      }
+      return;
+    }
+    const occupancyChange = event.target.closest("[data-occupancy-change]");
+    if (occupancyChange) {
+      const key = occupancyChange.dataset.occupancyChange;
+      const step = Number(occupancyChange.dataset.step);
+      if (key === "adults") searchAdults = Math.max(1, Math.min(20 - searchChildren, searchAdults + step));
+      else if (key === "children") searchChildren = Math.max(0, Math.min(20 - searchAdults, searchChildren + step));
+      else if (key === "rooms") searchRooms = Math.max(1, Math.min(8, searchRooms + step));
+      searchGuests = searchAdults + searchChildren;
+      syncSearchForms();
+      if (activeTab === "place") {
+        const offering = state.offerings.find((item) => item.id === selectedOfferingId);
+        const form = $("#place-availability-form");
+        if (offering && form) updatePlaceAvailability(offering, searchCheckin, searchCheckout, searchGuests);
+      }
+      return;
+    }
+    const occupancyDone = event.target.closest("[data-occupancy-done]");
+    if (occupancyDone) {
+      closeOccupancyPopover(document.getElementById(`occupancy-popover-${occupancyDone.dataset.occupancyDone}`), true);
+      return;
+    }
     if (event.target.closest("[data-confirm-accept]")) {
       closeConfirmation(true);
       return;
@@ -1472,8 +1885,13 @@
       renderOfferings();
       return;
     }
+    const requestPlaceBooking = event.target.closest("[data-request-place-booking]");
+    if (requestPlaceBooking) return openBookingModal(requestPlaceBooking.dataset.requestPlaceBooking);
     const offering = event.target.closest("[data-open-offering]");
-    if (offering) return openBookingModal(offering.dataset.openOffering);
+    if (offering) {
+      selectedOfferingId = offering.dataset.openOffering;
+      return navigate("place");
+    }
     const favorite = event.target.closest("[data-favorite]");
     if (favorite) {
       if (!currentUser) {
@@ -1521,12 +1939,36 @@
   });
   window.addEventListener("hashchange", () => {
     const route = window.location.hash.slice(1);
+    if (route.startsWith("place/")) {
+      let offeringId = "";
+      try { offeringId = decodeURIComponent(route.slice("place/".length)); }
+      catch (error) {
+        console.warn("Could not read the place route.", error);
+      }
+      if (state.offerings.some((offering) => offering.id === offeringId)) {
+        selectedOfferingId = offeringId;
+        navigate("place", false);
+      } else {
+        navigate("search", false);
+      }
+      return;
+    }
     const target = route === "browse" ? "home" : route;
     if (target && ["home", "search", "bookings", "manage"].includes(target) && target !== activeTab) {
       navigate(target, false);
     }
   });
   document.addEventListener("keydown", (event) => {
+    const openDatePicker = $(".date-picker-popover:not([hidden])");
+    if (event.key === "Escape" && openDatePicker) {
+      closeDatePicker(openDatePicker, false, true);
+      return;
+    }
+    const openOccupancyPopover = $(".occupancy-popover:not([hidden])");
+    if (event.key === "Escape" && openOccupancyPopover) {
+      closeOccupancyPopover(openOccupancyPopover, true);
+      return;
+    }
     if (pendingConfirmation) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -1574,8 +2016,15 @@
       renderAccountButton();
       renderAll();
     }
-    const initialRoute = window.location.hash.slice(1) === "browse" ? "home" : window.location.hash.slice(1);
-    if (["home", "search", "bookings", "manage"].includes(initialRoute) && initialRoute !== "home") {
+    const hashRoute = window.location.hash.slice(1);
+    if (hashRoute.startsWith("place/")) {
+      try { selectedOfferingId = decodeURIComponent(hashRoute.slice("place/".length)); }
+      catch (error) {
+        console.warn("Could not read the place route.", error);
+      }
+    }
+    const initialRoute = hashRoute === "browse" ? "home" : hashRoute.startsWith("place/") ? "place" : hashRoute;
+    if (["home", "search", "bookings", "manage", "place"].includes(initialRoute) && initialRoute !== "home") {
       navigate(initialRoute, false);
     } else {
       navigate("home", false);

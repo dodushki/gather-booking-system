@@ -7,6 +7,7 @@
 
   const client = window.supabase.createClient(config.url, config.publishableKey);
   const defaultImages = new Map(window.GatherBooking.DEFAULT_OFFERINGS.map((offering) => [offering.id, offering.image]));
+  const previousDefaultImages = new Map(Object.entries(window.GatherBooking.PREVIOUS_DEFAULT_IMAGES));
 
   function throwIfError(result) {
     if (result.error) throw new Error(result.error.message || "The shared Gather service returned an error.");
@@ -19,12 +20,14 @@
   }
 
   function fromOffering(row) {
+    const image = row.image || "";
+    const imageIsLegacy = /^photo-[\w-]+$/.test(image) || previousDefaultImages.get(row.id) === image;
     return {
       id: row.id, ownerId: row.owner_id, name: row.name, category: row.category,
       description: row.description, location: row.location, latitude: row.latitude,
       longitude: row.longitude, price: row.price, rating: row.rating, reviews: row.reviews,
       guests: row.guests, bedrooms: row.bedrooms, bathrooms: row.bathrooms, icon: row.icon,
-      image: /^photo-[\w-]+$/.test(row.image || "") ? (defaultImages.get(row.id) || row.image) : row.image,
+      image: imageIsLegacy ? (defaultImages.get(row.id) || row.image) : row.image,
       badge: row.badge, amenities: row.amenities || [], days: row.days || [],
       minimumNights: row.minimum_nights
     };

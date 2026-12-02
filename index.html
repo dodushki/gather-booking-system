@@ -10,7 +10,7 @@
     <meta http-equiv="X-Content-Type-Options" content="nosniff">
     <meta name="description" content="Find your place to stay. Browse thoughtful spaces, check your dates, and book with Gather.">
     <title>Gather — Places that feel like somewhere</title>
-    <link rel="stylesheet" href="styles.css?v=20261202-gather-full-rebuild">
+    <link rel="stylesheet" href="styles.css?v=20261202-destination-photos-5">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   </head>
   <body>
@@ -38,7 +38,7 @@
               <div class="hero-highlights" aria-label="About Gather"><span><strong>Made for the Philippines</strong><small>Local places, familiar prices</small></span><span><strong>Browse first</strong><small>Sign in only when you book</small></span></div>
             </div>
             <div class="hero-photo">
-              <img src="assets/stays/coron-twin-lagoon.jpg" alt="Turquoise water and limestone cliffs at Twin Lagoon in Coron, Palawan" fetchpriority="high">
+              <img src="assets/stays/two-seasons-coron-island.jpg" alt="Entrance sign at Two Seasons Coron Island Resort" fetchpriority="high">
               <span class="hero-photo-caption"><span class="caption-spark">✳</span> CORON · PALAWAN · PHILIPPINES</span>
               <div class="hero-photo-note"><span>Take the scenic way.</span><strong>Find a stay that feels like yours</strong></div>
             </div>
@@ -47,9 +47,8 @@
           <section class="search-panel" aria-label="Plan your stay">
             <form class="search-grid stay-search-form" id="home-stay-search">
               <label class="search-field destination-field"><span class="field-label">DESTINATION</span><span class="field-icon" aria-hidden="true">⌕</span><input name="destination" data-search-field="destination" type="search" maxlength="100" placeholder="Where would you like to go?" autocomplete="off" aria-label="Destination"></label>
-              <label class="search-field date-search-field"><span class="field-label">CHECK IN</span><input name="checkin" data-search-field="checkin" type="date" required aria-label="Check-in date"></label>
-              <label class="search-field date-search-field"><span class="field-label">CHECK OUT</span><input name="checkout" data-search-field="checkout" type="date" required aria-label="Check-out date"></label>
-              <label class="search-field guest-field"><span class="field-label">GUESTS</span><span class="field-icon people-icon" aria-hidden="true">♧</span><select name="guests" data-search-field="guests" aria-label="Number of guests"><option value="1">1 guest</option><option value="2" selected>2 guests</option><option value="3">3 guests</option><option value="4">4 guests</option><option value="5">5 guests</option><option value="6">6 guests</option><option value="7">7 guests</option><option value="8">8 guests</option><option value="custom">8+ · custom</option></select><input class="custom-guest-count hidden" data-search-field="custom-guests" type="number" min="9" max="20" inputmode="numeric" aria-label="Custom guest count, 9 to 20" placeholder="9–20 guests"></label>
+              <div class="search-field date-range-field" data-date-range-control="home"></div>
+              <div class="search-field guest-field occupancy-field" data-occupancy-control="home"></div>
               <button class="search-submit" type="submit"><span aria-hidden="true">⌕</span> Explore stays</button>
             </form>
           </section>
@@ -78,7 +77,7 @@
             <p class="eyebrow">A CLEARER WAY TO PLAN</p><h2 id="how-title">From daydream to <em>booking request.</em></h2>
             <div class="steps-grid"><article><span>01</span><h3>Explore</h3><p>Find Philippine stays by place, dates, guests, and the details that matter to you.</p></article><article><span>02</span><h3>Compare</h3><p>Review the location, capacity, nightly estimate, and availability notes before choosing.</p></article><article><span>03</span><h3>Request</h3><p>Send a request and track it in My trips. Confirm final availability and terms with the property.</p></article></div>
           </section>
-          <footer class="page-footer"><a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a><span>Stay somewhere that stays with you.</span><details class="photo-credits"><summary>Photo credits</summary><ul class="photo-credits-list"><li><a href="https://commons.wikimedia.org/wiki/File:The_Peninsula_Manila,_Makati_City,_Feb_2024.jpg" target="_blank" rel="noopener noreferrer">The Peninsula Manila — Ralff Nestor Nacor, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Hotel_Luna_in_Calle_Crisologo.jpg" target="_blank" rel="noopener noreferrer">Hotel Luna — Tubanismo, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Taal_Vista_Hotel_main_building.jpg" target="_blank" rel="noopener noreferrer">Taal Vista Hotel — Roel Balingit, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Siargao_Cloud_9.jpg" target="_blank" rel="noopener noreferrer">Siargao Cloud 9 — Spraken eboy2887, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Trees_at_Camp_John_Hay,_Baguio,_Jul_2025.jpg" target="_blank" rel="noopener noreferrer">Camp John Hay — Ralff Nestor Nacor, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Alona_Beach,_Panglao.jpg" target="_blank" rel="noopener noreferrer">Alona Beach, Panglao — Marife.altabano, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Twin_Lagoon,_Coron,_Palawan.jpg" target="_blank" rel="noopener noreferrer">Twin Lagoon — Franz C. Trinidad, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Makati_Skyline_August_2020.jpg" target="_blank" rel="noopener noreferrer">Makati skyline — PHCuber, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Burgos_Circle_in_Bonifacio_Global_City,_Metro_Manila.jpg" target="_blank" rel="noopener noreferrer">Burgos Circle — Hans Olav Lien, CC0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Vigan_Calle_Crisologo_4.jpg" target="_blank" rel="noopener noreferrer">Calle Crisologo — Simon Burchell, CC BY-SA 3.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Taal_Lake_%26_Volcano_from_Tagaytay,_Jul_2025_(1).jpg" target="_blank" rel="noopener noreferrer">Taal Lake and Volcano — Ralff Nestor Nacor, CC BY-SA 4.0</a></li></ul></details><a href="#manage" data-tab-link="manage">Have a place to share? <strong>List with Gather →</strong></a></footer>
+          <footer class="page-footer"><a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a><span>Stay somewhere that stays with you.</span><a href="#manage" data-tab-link="manage">Have a place to share? <strong>List with Gather →</strong></a></footer>
         </section>
 
         <section class="view search-view" id="search-view" aria-labelledby="search-title" hidden>
@@ -86,9 +85,8 @@
           <section class="search-panel search-page-panel" aria-label="Update your stay search">
             <form class="search-grid stay-search-form" id="results-stay-search">
               <label class="search-field destination-field"><span class="field-label">DESTINATION</span><span class="field-icon" aria-hidden="true">⌕</span><input name="destination" data-search-field="destination" type="search" maxlength="100" placeholder="Any destination" autocomplete="off" aria-label="Destination"></label>
-              <label class="search-field date-search-field"><span class="field-label">CHECK IN</span><input name="checkin" data-search-field="checkin" type="date" required aria-label="Check-in date"></label>
-              <label class="search-field date-search-field"><span class="field-label">CHECK OUT</span><input name="checkout" data-search-field="checkout" type="date" required aria-label="Check-out date"></label>
-              <label class="search-field guest-field"><span class="field-label">GUESTS</span><span class="field-icon people-icon" aria-hidden="true">♧</span><select name="guests" data-search-field="guests" aria-label="Number of guests"><option value="1">1 guest</option><option value="2">2 guests</option><option value="3">3 guests</option><option value="4">4 guests</option><option value="5">5 guests</option><option value="6">6 guests</option><option value="7">7 guests</option><option value="8">8 guests</option><option value="custom">8+ · custom</option></select><input class="custom-guest-count hidden" data-search-field="custom-guests" type="number" min="9" max="20" inputmode="numeric" aria-label="Custom guest count, 9 to 20" placeholder="9–20 guests"></label>
+              <div class="search-field date-range-field" data-date-range-control="results"></div>
+              <div class="search-field guest-field occupancy-field" data-occupancy-control="results"></div>
               <button class="search-submit" type="submit"><span aria-hidden="true">⌕</span> Update search</button>
             </form>
           </section>
@@ -128,7 +126,11 @@
               <div class="expanded-map-column" id="expanded-map-column" hidden></div>
             </div>
           </section>
-          <footer class="page-footer"><a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a><span>Stay somewhere that stays with you.</span><details class="photo-credits"><summary>Photo credits</summary><ul class="photo-credits-list"><li><a href="https://commons.wikimedia.org/wiki/File:The_Peninsula_Manila,_Makati_City,_Feb_2024.jpg" target="_blank" rel="noopener noreferrer">The Peninsula Manila — Ralff Nestor Nacor, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Hotel_Luna_in_Calle_Crisologo.jpg" target="_blank" rel="noopener noreferrer">Hotel Luna — Tubanismo, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Taal_Vista_Hotel_main_building.jpg" target="_blank" rel="noopener noreferrer">Taal Vista Hotel — Roel Balingit, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Siargao_Cloud_9.jpg" target="_blank" rel="noopener noreferrer">Siargao Cloud 9 — Spraken eboy2887, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Trees_at_Camp_John_Hay,_Baguio,_Jul_2025.jpg" target="_blank" rel="noopener noreferrer">Camp John Hay — Ralff Nestor Nacor, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Alona_Beach,_Panglao.jpg" target="_blank" rel="noopener noreferrer">Alona Beach, Panglao — Marife.altabano, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Twin_Lagoon,_Coron,_Palawan.jpg" target="_blank" rel="noopener noreferrer">Twin Lagoon — Franz C. Trinidad, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Makati_Skyline_August_2020.jpg" target="_blank" rel="noopener noreferrer">Makati skyline — PHCuber, CC BY-SA 4.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Burgos_Circle_in_Bonifacio_Global_City,_Metro_Manila.jpg" target="_blank" rel="noopener noreferrer">Burgos Circle — Hans Olav Lien, CC0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Vigan_Calle_Crisologo_4.jpg" target="_blank" rel="noopener noreferrer">Calle Crisologo — Simon Burchell, CC BY-SA 3.0</a></li><li><a href="https://commons.wikimedia.org/wiki/File:Taal_Lake_%26_Volcano_from_Tagaytay,_Jul_2025_(1).jpg" target="_blank" rel="noopener noreferrer">Taal Lake and Volcano — Ralff Nestor Nacor, CC BY-SA 4.0</a></li></ul></details><a href="#manage" data-tab-link="manage">Have a place to share? <strong>List with Gather →</strong></a></footer>
+          <footer class="page-footer"><a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a><span>Stay somewhere that stays with you.</span><a href="#manage" data-tab-link="manage">Have a place to share? <strong>List with Gather →</strong></a></footer>
+        </section>
+
+        <section class="view secondary-view place-view" id="place-view" aria-labelledby="place-title" hidden>
+          <div id="place-detail-content"></div>
         </section>
 
         <section class="view secondary-view" id="bookings-view" aria-labelledby="bookings-title" hidden>
@@ -197,12 +199,12 @@
     <div class="account-dropdown hidden" id="account-dropdown"></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="booking.js?v=20261103-photos"></script>
+    <script src="booking.js?v=20261202-listing-photos-25"></script>
     <script src="email-config.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-config.js"></script>
     <script src="supabase-data.js"></script>
-    <script src="app.js?v=20261202-gather-full-rebuild"></script>
+    <script src="app.js?v=20261202-listing-photos-25"></script>
     <script src="assistant-engine.js"></script>
     <script src="chat.js"></script>
   </body>
