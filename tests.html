@@ -201,7 +201,7 @@
             assert(styles.includes(".brand { display: inline-flex; align-items: center; gap: 11px;") && styles.includes("font-size: 27px; font-weight: 760;") && styles.includes(".brand-mark { width: 42px; height: 42px;"), "The Gather wordmark and mark should be more prominent in the header");
             assert(styles.includes("padding: 54px 0 42px;") && styles.includes("margin: 0 0 78px;") && styles.includes("padding: 0 0 80px;"), "Homepage sections should have clear, generous vertical separation");
             assert(styles.includes(".brand-mark { width: 36px; height: 36px;") && styles.includes(".search-panel { margin-bottom: 51px;") && styles.includes(".home-discovery { padding-bottom: 55px;"), "The brand and section spacing should adapt for mobile");
-            assert(markup.includes("styles.css?v=20261205-gather-redesign"), "The updated visual style should bypass stale browser CSS caches");
+            assert(markup.includes("styles.css?v=20261202-gather-full-rebuild") && markup.includes("app.js?v=20261202-gather-full-rebuild"), "The updated visual style and app should bypass stale browser caches");
             assert(markup.includes('<meta name="robots" content="noindex, nofollow">') && markup.includes('src="assets/stays/coron-twin-lagoon.jpg"'), "The presentation site should discourage search indexing and use a local Philippine hero photo");
           });
           await testAsync("streams real AI replies through the authenticated Supabase proxy", async function () {
