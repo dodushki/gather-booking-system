@@ -80,8 +80,11 @@
         });
         test("trims and validates presentation guest names", function () {
           assert(api.validateGuestName("  Jamie Lee  ") === "Jamie Lee", "Guest names should be trimmed before saving");
+          assert(api.validateGuestName("José O'Connor") === "José O'Connor", "Names should support accented letters and apostrophes");
           throws(() => api.validateGuestName(" "), "between 2 and 80");
           throws(() => api.validateGuestName("x".repeat(81)), "between 2 and 80");
+          throws(() => api.validateGuestName("Jamie Lee 4"), "numbers are not allowed");
+          throws(() => api.validateGuestName("Jamie_Lee"), "numbers are not allowed");
         });
         test("starts with real Philippine property listings and indicative PHP prices", function () {
           assert(state.offerings.length >= 25, "Should include at least 25 property listings");
@@ -97,7 +100,7 @@
             Number.isFinite(offering.longitude) && offering.longitude >= 115 && offering.longitude <= 128
           ), "Every sample stay should have map coordinates in the Philippines");
         });
-        test("uses locally stored listing photos and upgrades cached sample images", function () {
+        testAsync("uses locally stored listing photos and upgrades cached sample images", async function () {
           assert(api.DEFAULT_OFFERINGS.every((offering) => /^assets\/stays\/[a-z0-9-]+\.jpg$/.test(offering.image)), "Every starter stay should use a local JPEG photo");
           const assignedPhotos = [
             ["isla-norte", "assets/stays/isla-cabana-resort.jpg"],
@@ -129,6 +132,7 @@
           assignedPhotos.forEach(([id, image]) => {
             assert(api.DEFAULT_OFFERINGS.find((offering) => offering.id === id).image === image, `Listing ${id} should use its supplied property photo`);
           });
+          assert((await fetch("./assets/stays/the-manor-camp-john-hay.jpg")).ok, "The Manor thumbnail should load from its local hotel photo");
           assert(api.DEFAULT_OFFERINGS.find((offering) => offering.name === "Hotel Luna").image === "assets/stays/hotel-luna-courtyard.jpg", "Hotel Luna should use its supplied property photo");
           assert(api.DEFAULT_OFFERINGS.find((offering) => offering.name === "Taal Vista Hotel").image === "assets/stays/taal-vista-hotel-exterior.jpg", "Taal Vista should use its supplied property photo");
           const cached = api.withDefaultOfferings([{ ...state.offerings[0], image: "photo-1510414842594-a61c69b5ae57" }]);
@@ -201,7 +205,193 @@
           throws(() => api.createBooking(api.createInitialState(), { offeringId: casa.id, checkin, checkout, guests: 2, name: "Alex Doe", email: "not-an-email" }, now), "valid email");
           throws(() => api.createBooking(api.createInitialState(), { offeringId: casa.id, checkin: "2030-01-05", checkout, guests: 2, name: "Alex Doe", email: "alex@example.com" }, now), "future");
         });
+        test("calculates hotel PHP receipts with VAT and capped promo discounts", function () {
+          const withPercent = api.calculateHotelPrice({ nightlyRate: 4250, nights: 2, rooms: 2, includeVat: true, promoCode: "pinas10" });
+          assert(withPercent.base === 17000 && withPercent.vat === 2040 && withPercent.discount === 1700 && withPercent.total === 17340, "Percentage promo should apply to base and VAT should be itemized");
+          const fixed = api.calculateHotelPrice({ nightlyRate: 4250, nights: 1, rooms: 1, includeVat: false, promoCode: "STAYCATION500" });
+          assert(fixed.total === 3750 && fixed.vat === 0, "Fixed promo should be capped by the base and optional VAT should be excluded");
+          const lowRateGenericStay = api.calculateHotelPrice({ nightlyRate: 100, nights: 1, rooms: 1, includeVat: false, promoCode: "PINAS10", minimumRate: 1 });
+          assert(lowRateGenericStay.total === 90, "Core stay prices below the hotel-room minimum should still support promo discounts");
+          throws(() => api.calculateHotelPrice({ nightlyRate: 100, nights: 1, rooms: 1 }), "valid room rate");
+          throws(() => api.calculateHotelPrice({ nightlyRate: 500, nights: 0, rooms: 1 }), "between 1 and 365");
+          throws(() => api.calculateHotelPrice({ nightlyRate: 500, nights: 1, rooms: 1, promoCode: "FAKE" }), "not valid");
+        });
+        test("validates Philippine mobile numbers and formats PHP", function () {
+          assert(api.validatePhilippineMobile("+639171234567") === "+639171234567", "Accepts a Philippine mobile in international format");
+          throws(() => api.validatePhilippineMobile("09171234567"), "Philippine mobile number");
+          assert(api.formatPHP(4250).includes("4,250"), "Formats PHP using Philippine grouping");
+        });
         async function finish() {
+          await testAsync("maps Supabase hotel rooms, payment options, and inventory into stays", async function () {
+            const source = await (await fetch("./supabase-data.js")).text();
+            const frame = document.createElement("iframe");
+            frame.hidden = true;
+            frame.srcdoc = "<!doctype html><html><body></body></html>";
+            try {
+              await new Promise((resolve) => {
+                frame.onload = resolve;
+                document.body.appendChild(frame);
+              });
+              const testWindow = frame.contentWindow;
+              const propertyRow = {
+                id: "property-1", host_id: "host-1", name: "Test Island Hotel", slug: "test-island-hotel",
+                description: "Test property", region: "Central Visayas", province: "Cebu", city: "Cebu City",
+                barangay_address: "Lahug", latitude: 10.3, longitude: 123.9, property_type: "Hotel",
+                amenities: ["Free Wi-Fi"], payment_methods: ["maya", "pay_at_property"], free_cancellation: true,
+                images: ["https://example.test/hotel.jpg"], rooms: [
+                  { id: "room-1", name: "Standard", price_per_night_php: 4250, original_price_php: 5000, max_adults: 2, max_children: 1, total_inventory: 2, amenities: ["Air Conditioning"], is_active: true },
+                  { id: "room-2", name: "Family", price_per_night_php: 6800, max_adults: 2, max_children: 2, total_inventory: 1, amenities: [], is_active: true }
+                ], reviews: [], is_active: true
+              };
+              testWindow.GATHER_SUPABASE_CONFIG = { url: "https://gather.example", publishableKey: "public-key" };
+              testWindow.GatherBooking = { DEFAULT_OFFERINGS: [], PREVIOUS_DEFAULT_IMAGES: {}, PREVIOUS_DEFAULT_PRICES: [] };
+              testWindow.supabase = { createClient: () => ({
+                from: (table) => {
+                  const query = {
+                    select() { return this; },
+                    eq() { return this; },
+                    order: async () => ({ data: table === "properties" ? [propertyRow] : [], error: null })
+                  };
+                  return query;
+                },
+                rpc: async (name) => ({
+                  data: name === "get_property_availability" ? [{ property_id: "property-1", available_rooms: 2 }] : [],
+                  error: null
+                })
+              }) };
+              testWindow.eval(source);
+              const result = await testWindow.GatherSupabase.loadData(null);
+              const property = result.properties[0];
+              const listing = result.offerings.find((item) => item.propertyId === "property-1");
+              assert(property.paymentMethods.join(",") === "maya,pay_at_property", "Map the accepted payment options");
+              assert(property.freeCancellation === true && listing.originalPricePhp === 5000, "Map cancellation eligibility and the original room rate for truthful card badges");
+              assert(listing.price === 4250 && listing.guests === 10, "Use minimum room rate and combined inventory capacity");
+              assert(listing.image === "https://example.test/hotel.jpg" && listing.property === property, "Keep gallery and room detail data connected to the listing");
+              const availability = await testWindow.GatherSupabase.getPropertyAvailability("2030-01-01", "2030-01-03");
+              assert(availability[0].propertyId === "property-1" && availability[0].availableRooms === 2, "Read public date-specific inventory from the Supabase RPC");
+            } finally {
+              frame.remove();
+            }
+          });
+          await testAsync("enables host access on the signed-in account", async function () {
+            const source = await (await fetch("./supabase-data.js")).text();
+            const frame = document.createElement("iframe");
+            frame.hidden = true;
+            frame.srcdoc = "<!doctype html><html><body></body></html>";
+            try {
+              await new Promise((resolve) => {
+                frame.onload = resolve;
+                document.body.appendChild(frame);
+              });
+              const testWindow = frame.contentWindow;
+              let rpcName = "";
+              testWindow.GATHER_SUPABASE_CONFIG = { url: "https://gather.example", publishableKey: "public-key" };
+              testWindow.GatherBooking = {
+                DEFAULT_OFFERINGS: [], PREVIOUS_DEFAULT_IMAGES: {}, PREVIOUS_DEFAULT_PRICES: [],
+                validateGuestName: (name) => String(name).trim()
+              };
+              testWindow.supabase = { createClient: () => ({
+                auth: { getUser: async () => ({ data: { user: { id: "guest-1", is_anonymous: false } }, error: null }) },
+                rpc: async (name) => {
+                  rpcName = name;
+                  return { data: { id: "guest-1", name: "Jamie Lee", full_name: "Jamie Lee", role: "host" }, error: null };
+                }
+              }) };
+              testWindow.eval(source);
+              const profile = await testWindow.GatherSupabase.enableHostAccount();
+              assert(rpcName === "enable_gather_host_account" && profile.role === "host" && profile.id === "guest-1", "Host access should be enabled for the existing signed-in profile");
+            } finally {
+              frame.remove();
+            }
+          });
+          await testAsync("loads profiles when optional hotel columns have not been migrated yet", async function () {
+            const source = await (await fetch("./supabase-data.js")).text();
+            const frame = document.createElement("iframe");
+            frame.hidden = true;
+            frame.srcdoc = "<!doctype html><html><body></body></html>";
+            try {
+              await new Promise((resolve) => {
+                frame.onload = resolve;
+                document.body.appendChild(frame);
+              });
+              const testWindow = frame.contentWindow;
+              testWindow.GATHER_SUPABASE_CONFIG = { url: "https://gather.example", publishableKey: "public-key" };
+              testWindow.GatherBooking = { DEFAULT_OFFERINGS: [], PREVIOUS_DEFAULT_IMAGES: {}, PREVIOUS_DEFAULT_PRICES: [] };
+              testWindow.supabase = { createClient: () => ({
+                auth: { getSession: async () => ({ data: { session: { user: { id: "guest-1", is_anonymous: false } } }, error: null }) },
+                from: () => {
+                  let selected = "";
+                  return {
+                    select(columns) { selected = columns; return this; },
+                    eq() { return this; },
+                    single: async () => selected.includes("full_name")
+                      ? { data: null, error: { code: "42703", message: "column profiles.full_name does not exist" } }
+                      : { data: { id: "guest-1", name: "Jamie Lee", email: "jamie@example.com", role: "guest" }, error: null }
+                  };
+                }
+              }) };
+              testWindow.eval(source);
+              const profile = await testWindow.GatherSupabase.getCurrentProfile();
+              assert(profile.name === "Jamie Lee" && profile.phone === "" && profile.role === "guest", "Fall back to core profile columns when optional hotel fields are not installed");
+            } finally {
+              frame.remove();
+            }
+          });
+          await testAsync("keeps core listings available before hotel wishlists are migrated", async function () {
+            const source = await (await fetch("./supabase-data.js")).text();
+            const frame = document.createElement("iframe");
+            frame.hidden = true;
+            frame.srcdoc = "<!doctype html><html><body></body></html>";
+            try {
+              await new Promise((resolve) => {
+                frame.onload = resolve;
+                document.body.appendChild(frame);
+              });
+              const testWindow = frame.contentWindow;
+              const coreOffering = {
+                id: "core-stay", owner_id: null, name: "Core Stay", category: "Hotel",
+                description: "A comfortable city stay.", location: "Manila, Philippines",
+                price: 2500, rating: 4.5, reviews: 12, guests: 2, bedrooms: 1, bathrooms: 1,
+                image: "core-stay.jpg", amenities: [], days: [0, 1, 2, 3, 4, 5, 6], minimum_nights: 1
+              };
+              testWindow.GATHER_SUPABASE_CONFIG = { url: "https://gather.example", publishableKey: "public-key" };
+              testWindow.GatherBooking = { DEFAULT_OFFERINGS: [], PREVIOUS_DEFAULT_IMAGES: {}, PREVIOUS_DEFAULT_PRICES: [] };
+              testWindow.supabase = { createClient: () => ({
+                from: (table) => {
+                  const result = table === "offerings" ? { data: [coreOffering], error: null }
+                    : table === "properties" || table === "wishlists"
+                      ? { data: null, error: { code: "PGRST205", message: `Could not find table public.${table} in the schema cache` } }
+                      : { data: [], error: null };
+                  const query = {
+                    select() { return this; },
+                    eq() { return this; },
+                    order: async () => result,
+                    then(resolve, reject) { return Promise.resolve(result).then(resolve, reject); }
+                  };
+                  return query;
+                },
+                rpc: async () => ({ data: [], error: null })
+              }) };
+              testWindow.eval(source);
+              const result = await testWindow.GatherSupabase.loadData({ id: "guest-1" });
+              assert(result.offerings.length === 1 && result.offerings[0].id === "core-stay" && result.hotelSchemaAvailable === false, "Missing hotel-only tables should not prevent core listing discovery");
+            } finally {
+              frame.remove();
+            }
+          });
+          await testAsync("defines inventory booking policies, seeds, and host notification events", async function () {
+            const hotelSchema = await (await fetch("./supabase/schema.sql")).text();
+            const coreSchema = await (await fetch("./supabase-schema.sql")).text();
+            const mailFunction = await (await fetch("./supabase/functions/send-booking-email/index.ts")).text();
+            assert(coreSchema.includes("add column if not exists full_name text") && coreSchema.includes("add column if not exists phone text") && coreSchema.includes("add column if not exists avatar_url text"), "The core profile schema must support fields queried during site initialization");
+            assert(hotelSchema.includes("check_room_availability") && hotelSchema.includes("b.status in ('pending', 'confirmed')") && hotelSchema.includes("pg_advisory_xact_lock"), "Room availability must count active overlapping requests and serialize booking writes");
+            assert(hotelSchema.includes("property-images") && hotelSchema.includes("public.is_gather_admin()") && hotelSchema.includes("create table if not exists public.wishlists"), "Hotel storage and host/admin access must be protected by policies");
+            assert((hotelSchema.match(/'amihan-sands-boracay'|'luntian-cove-el-nido'|'harborlight-cebu'|'pine-hearth-baguio'|'taalview-garden-tagaytay'|'makati-citystay'|'cloudline-siargao'|'quezon-coastline-lucena'/g) || []).length >= 8, "Include all eight requested Philippine demo destinations");
+            assert(coreSchema.includes("host_new_booking") && coreSchema.includes("host_booking_cancelled"), "The delivery ledger permits separate host alerts");
+            assert(coreSchema.includes("enable_gather_host_account") && hotelSchema.includes("enable_gather_host_account") && hotelSchema.includes("is_anonymous"), "Host access can be enabled securely for an existing non-anonymous account");
+            assert(coreSchema.includes("requested_name ~ '[0-9]'") && coreSchema.includes("v_name ~ '[0-9]'") && hotelSchema.includes("v_name ~ '[0-9]'"), "Signup and profile updates should reject names containing numbers");
+            assert(mailFunction.includes("host_new_booking") && mailFunction.includes("auth.admin.getUserById"), "Host email addresses are looked up server-side rather than exposed publicly");
+          });
           await testAsync("migrates only unchanged shared starter prices", async function () {
             const source = await (await fetch("./supabase-data.js")).text();
             const frame = document.createElement("iframe");
@@ -228,9 +418,10 @@
               ];
               testWindow.supabase = {
                 createClient: () => ({
-                  from: () => ({
+                  from: (table) => ({
                     select() { return this; },
-                    order: async () => ({ data: rows, error: null })
+                    eq() { return this; },
+                    order: async () => ({ data: table === "offerings" ? rows : [], error: null })
                   }),
                   rpc: async () => ({ data: [], error: null })
                 })
@@ -242,11 +433,60 @@
               frame.remove();
             }
           });
+          await testAsync("subscribes to booking changes scoped to the signed-in role", async function () {
+            const source = await (await fetch("./supabase-data.js")).text();
+            const frame = document.createElement("iframe");
+            frame.hidden = true;
+            frame.srcdoc = "<!doctype html><html><body></body></html>";
+            try {
+              await new Promise((resolve) => {
+                frame.onload = resolve;
+                document.body.appendChild(frame);
+              });
+              const testWindow = frame.contentWindow;
+              const channels = [];
+              testWindow.GATHER_SUPABASE_CONFIG = { url: "https://gather.example", publishableKey: "public-key" };
+              testWindow.GatherBooking = { DEFAULT_OFFERINGS: [], PREVIOUS_DEFAULT_IMAGES: {}, PREVIOUS_DEFAULT_PRICES: {} };
+              testWindow.supabase = {
+                createClient: () => ({
+                  channel: (name) => {
+                    const channel = {
+                      name,
+                      on(event, filter, callback) {
+                        this.event = event;
+                        this.filter = filter;
+                        this.callback = callback;
+                        return this;
+                      },
+                      subscribe: () => ({ channel: name })
+                    };
+                    channels.push(channel);
+                    return channel;
+                  }
+                })
+              };
+              testWindow.eval(source);
+              let received = null;
+              testWindow.GatherSupabase.onBookingUpdates("guest-1", "guest", (booking, eventType) => {
+                received = { booking, eventType };
+              });
+              assert(channels[0].event === "postgres_changes" && channels[0].filter.filter === "guest_id=eq.guest-1", "Guest subscriptions should filter to their own bookings");
+              channels[0].callback({ eventType: "UPDATE", new: { id: "booking-1", guest_id: "guest-1", status: "confirmed" } });
+              assert(received.booking.id === "booking-1" && received.booking.accountId === "guest-1" && received.eventType === "UPDATE", "Database changes should be mapped to the app booking shape");
+              testWindow.GatherSupabase.onBookingUpdates("host-1", "host", function () {});
+              assert(channels[1].filter.filter === "host_id=eq.host-1", "Host subscriptions should filter to their own listing bookings");
+              testWindow.GatherSupabase.onBookingUpdates("admin-1", "admin", function () {});
+              assert(!channels[2].filter || !channels[2].filter.filter, "Admin subscriptions should rely on database row-level security");
+            } finally {
+              frame.remove();
+            }
+          });
           await testAsync("provides a private Gather-specific booking and listing assistant", async function () {
             const response = await fetch("./index.html");
             const markup = await response.text();
             const appScript = await (await fetch("./app.js")).text();
             const styles = await (await fetch("./styles.css")).text();
+            assert(appScript.includes('gather_welcome_acknowledged') && appScript.includes("syncWelcomeChecklist") && appScript.includes("welcome-acknowledge-all") && styles.includes(".welcome-check-row") && styles.includes(".welcome-check-box"), "Acknowledgment should persist and checklist controls should have accessible custom styling");
             const chatScript = await (await fetch("./chat.js")).text();
             const schema = await (await fetch("./supabase-schema.sql")).text();
             const engineResponse = await fetch("./assistant-engine.js");
@@ -269,16 +509,23 @@
             assert(styles.includes(".trip-chat {") && styles.includes("@media (max-width: 620px)") && styles.includes(".trip-chat-form { grid-template-columns: 1fr;"), "The assistant should remain usable on mobile-sized screens");
             assert(styles.includes(".floating-chat-launcher { min-height: 64px;") && styles.includes(".floating-chat-panel { width: min(520px,") && styles.includes("font-size: 14px; line-height: 1.6;"), "Ask Gather should use larger controls and more readable chat text");
             assert(!markup.includes('id="guide-view"') && !markup.includes('class="feature-guide-trigger"') && !markup.includes("guide-script-list") && !markup.includes(">Tour</button>"), "The Tour entry and presenter-notes list should be removed");
-            assert(styles.includes("grid-template-columns: minmax(210px, 34%) minmax(0, 1fr)") && styles.includes("--green: #176f78") && styles.includes("--sans:"), "Search list cards should use a wider photo column within the refreshed style system");
-            assert(markup.includes('id="welcome-gate"') && markup.includes('id="welcome-dismiss"') && markup.includes("A booking request is not a confirmed reservation") && !markup.includes("id=\"welcome-continue-session\""), "The entry disclaimer should explain pending requests without forcing sign-in");
-            assert(markup.includes('id="category-filters"') && markup.includes('class="stay-filter-sidebar"') && markup.includes('id="max-price-filter"') && markup.includes('id="min-rating-filter"'), "Find stays should keep categories and key filters in a dedicated left sidebar");
-            assert(markup.includes('id="sort-select"') && markup.includes('id="results-view-toggle"') && markup.includes('data-view-mode="list"') && markup.includes('data-view-mode="grid"'), "Search results should offer accessible sort and list or grid controls");
+            assert(styles.includes("grid-template-columns: minmax(210px, 34%) minmax(0, 1fr)") && styles.includes("--green: #0f4c81") && styles.includes("--coral: #f97316") && styles.includes("--sans:"), "Search cards should use the ocean-blue and coral hotel booking palette");
+            assert(markup.includes('id="welcome-gate"') && markup.includes('id="welcome-dismiss"') && markup.includes("Verified Rates &amp; Availability") && markup.includes("Direct Property Reservations") && markup.includes("Safe Test &amp; Pay-at-Property Checkout") && markup.includes('id="welcome-acknowledge-all"') && !markup.includes("id=\"welcome-continue-session\""), "The welcome modal should use an acknowledged 3-item booking checklist");
+            assert(markup.includes('id="category-filters"') && markup.includes('class="stay-filter-sidebar"') && markup.includes('id="max-price-filter"') && markup.includes('id="rating-filters"') && markup.includes('id="saved-only-filter"') && markup.includes('id="reset-stay-filters"') && !markup.includes('id="min-rating-filter"'), "Find stays should keep its reordered budget, rating, stay type, and saved filters in the left sidebar");
+            assert(markup.includes('id="sort-select"') && markup.includes('id="results-view-toggle"') && markup.includes('data-view-mode="list"') && markup.includes('data-view-mode="grid"') && markup.includes('data-view-mode="map"'), "Search results should offer accessible list, grid, and map controls");
             assert(markup.includes('id="map-preview-slot"') && markup.includes('id="expanded-map-column"') && appScript.includes('mapColumn.append(mapSection)'), "Opening the map should expand into a split view while retaining filters and results");
-            assert(styles.includes('.stay-results-layout { position: relative; min-width: 0; display: grid; grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: 295px auto; grid-template-areas: "map results" "filters results";') && markup.indexOf('id="stay-results-layout"') < markup.indexOf('id="map-preview-slot"') && markup.indexOf('id="map-preview-slot"') < markup.indexOf('class="stay-filter-sidebar"') && markup.indexOf('class="map-attribution"') < markup.indexOf('id="expand-map"') && styles.includes(".map-preview-slot #expand-map { display: block; width: max-content; margin: 8px auto 0;"), "Place the map control centered beneath the map preview");
+            assert(styles.includes('grid-template-areas: "filters results";') && styles.includes('grid-template-areas: "filters results map";') && styles.includes(".map-preview-slot { display: none;") && styles.includes(".map-view .map-preview-slot { display: block;") && markup.indexOf('id="stay-results-layout"') < markup.indexOf('id="map-preview-slot"') && markup.indexOf('id="map-preview-slot"') < markup.indexOf('class="stay-filter-sidebar"') && styles.includes(".stay-filter-sidebar { position: sticky; top: 160px;") && markup.includes('class="map-eye-icon"') && appScript.includes('expandButton.setAttribute("aria-label", expanded ? "Close map" : "Expand map")'), "List view should hide the map and Map mode should use a split layout with a sticky sidebar below the search bar");
             assert(appScript.includes("scrollWheelZoom: false") && appScript.includes('stayMap.scrollWheelZoom[expanded ? "enable" : "disable"]()'), "The map preview should preserve page scrolling and enable wheel zoom only when expanded");
             assert(appScript.includes('primary.bindPopup(popup, { autoPan: document.body.classList.contains("map-open") })') && appScript.includes("popup.options.autoPan = expanded"), "Hovering a stay in the preview should not auto-pan the map");
+            assert(appScript.includes("center: [11.9674, 121.9248]") && appScript.includes("stayMap.setView(destination.center, 13)") && appScript.includes("maxZoom: 15") && appScript.includes("money(group[0].offering.price)"), "Map mode should center searched destinations and show interactive PHP price markers");
             assert(styles.includes(".stay-map-section { isolation: isolate;"), "Keep Leaflet map layers below page dialogs and overlays");
-            assert(markup.includes("Request to book") || appScript.includes("Request to book"), "Guests should see a sign-in-gated request-to-book flow");
+            assert(appScript.includes('"Hotels", "Beach Resorts", "Staycation Condos", "Villas & Cabins", "Heritage & Boutique"') && markup.includes('class="filter-disclosure" open'), "Stay filters should use distinct property groups and expand the budget slider by default");
+            assert(appScript.includes('class="offering-summary"') && !appScript.includes('class="property-facts"') && !appScript.includes('class="card-review-badge"') && appScript.includes('class="category-badge-row card-perks-row"') && styles.includes("-webkit-line-clamp: 1"), "Home and results cards should focus on a one-line highlight and essential details");
+            assert(appScript.includes('class="location-rating"') && appScript.includes('class="stay-total"') && appScript.includes('Number(offering.price) * nights * Math.max(1, searchRooms)') && appScript.includes("const empty = count === 0") && appScript.includes("disabled aria-disabled=") && !appScript.includes('class="rating-chip"') && styles.includes(".location-rating > span") && styles.includes(".stay-filter-sidebar .category-pill:disabled") && styles.includes(".search-view .price { white-space: normal; }"), "Stays cards should show inline published scores and date totals, while zero-count filters are disabled without extra badges");
+            assert(!markup.includes('class="quick-destinations"') && !markup.includes('class="hero-highlights"') && !markup.includes('class="how-it-works"') && markup.includes('value="Boracay"') && markup.includes('value="Quezon Province"') && appScript.includes(".slice(0, 4)"), "Home should use destination autocomplete, remove repeated explainer blocks, and cap recents at four");
+            assert(markup.includes('data-copy-promo="PINAS10"') && appScript.includes("navigator.clipboard.writeText(value)") && appScript.includes('document.execCommand("copy")') && appScript.includes("selectPromoText(promoCopy)") && markup.includes("Use this promo code at checkout"), "The home promo banner should copy PINAS10 and provide a selection fallback if clipboard access is blocked");
+            assert(markup.includes('class="checkout-steps"') === false && appScript.includes('class="checkout-compact-header"') && appScript.includes("Your details") && appScript.includes("Payment &amp; promo") && appScript.includes("modal-sticky-footer"), "Checkout should use a compact header, focused details, and a persistent confirmation action");
+            assert(markup.includes("Confirm Booking") || appScript.includes("Confirm Booking") && appScript.includes("Reserve stay"), "Guests should see a sign-in-gated booking flow with one primary action");
             assert(markup.includes('id="place-view"') && markup.includes('id="place-detail-content"'), "Opening a stay should lead to its own details page");
             assert(appScript.includes("function renderPlaceDetails(offering)") && appScript.includes('navigate("place")') && appScript.includes('data-request-place-booking'), "Stay cards should open details before continuing to a booking request");
             assert(appScript.includes("Booking.isAvailable(offering, checkin, checkout") && appScript.includes('route.startsWith("place/")'), "Stay details should check availability and support a direct, reloadable route");
@@ -287,23 +534,90 @@
             assert(appScript.includes("updatePlaceAvailability(offering, searchCheckin, searchCheckout, searchGuests)"), "Changing occupancy on a place page should recheck availability with the selected dates");
             assert(appScript.includes("renderSearchControls(container);") && appScript.includes("const guestLimit = Number(offering.guests) || 1;") && appScript.includes('class="place-capacity-icon"') && !appScript.includes("♧"), "Place details should render the shared pickers and guest capacity without the old glyph");
             assert(markup.includes('data-date-range-control="home"') && markup.includes('data-date-range-control="results"') && appScript.includes("function renderCalendarMonth(monthOffset)") && appScript.includes('data-date-value="${dateString}"'), "Search forms should provide an interactive two-month date-range picker");
-            assert(appScript.includes("searchCheckin = draftCheckin") && appScript.includes('data-date-done="${control.dataset.dateRangeControl}"') && appScript.includes("Check your updated dates"), "Date selection should update search and place availability consistently");
+            assert(appScript.includes("searchCheckin = draftCheckin") && appScript.includes('data-date-done="${control.dataset.dateRangeControl}"') && appScript.includes("updatePlaceAvailability(offering, searchCheckin, searchCheckout, searchGuests)"), "Date selection should immediately refresh place availability and pricing");
+            assert(appScript.includes("✓ Available for ${nights}") && appScript.includes("✕ Unavailable for selected dates") && appScript.includes('id="place-price-breakdown"') === false && appScript.includes('id="place-price-nights"') && !appScript.includes("Check availability</button>"), "The place sidebar should show concise live availability and an itemized total without a manual check button");
             assert(appScript.includes('if (!currentUser || currentUser.isAnonymous)') && appScript.includes('openAuthModal("signup", "guest", { type: "booking", offeringId })'), "An account should be required only when a guest starts a booking request");
             assert(styles.includes(".stay-filter-sidebar .category-row { display: flex; flex-direction: column;") && styles.includes(".stay-filter-sidebar { position: static; width: 100%; max-width: 100%;") && styles.includes(".stay-results-layout { height: auto; min-height: 0; display: flex; flex-direction: column;") && styles.includes(".offering-card.scroll-reveal"), "Categories should stack on the left, fit mobile viewports, and listings should animate into view");
-            assert(appScript.includes("maxZoom: expanded ? 6 : 5") && appScript.includes("stayMap.invalidateSize({ pan: false });") && appScript.includes("fitCountryBounds();"), "The expanded map should refit after resizing and allow a closer country view");
+            assert(appScript.includes("stayMap.invalidateSize({ pan: false });") && appScript.includes("focusStayMap(mapped)") && appScript.includes("stayMap.setView(destination.center, 13)"), "Map resizing should preserve the selected destination and zoom");
             assert(schema.includes("role in ('guest', 'host', 'admin')") && schema.includes("case when requested_role = 'host' then 'host' else 'guest' end"), "Only trusted database promotion can grant the admin profile role");
+            assert(schema.includes("alter publication supabase_realtime add table public.bookings") && appScript.includes("watchBookingUpdates") && dataScript.includes("postgres_changes"), "Booking changes should use the Supabase Realtime publication and live client subscription");
+            assert(schema.includes("set status = 'cancelled',") && schema.includes("payment_status = case when payment_status = 'demo_paid' then 'demo_refunded' else 'not_applicable' end"), "Cancelled bookings should keep the demo payment status consistent");
+            const emailFunction = await (await fetch("./supabase/functions/send-booking-email/index.ts")).text();
+            assert(emailFunction.includes("RESEND_API_KEY") && emailFunction.includes("BOOKING_EMAIL_FROM") && emailFunction.includes("booking_email_events"), "Guest booking emails should use server-only Resend secrets and private delivery records");
             assert(schema.includes("public.is_gather_admin()") && schema.includes("update_booking_admin") && schema.includes("if not public.is_gather_admin() then"), "Admin booking access should be checked by the database rather than only the interface");
             assert(schema.includes("or public.is_gather_admin()") && schema.includes("perform pg_advisory_xact_lock(hashtext(p_offering_id))"), "Administrators should manage all listings and booking conflict checks should be serialized");
             assert(appScript.includes('currentUser.role === "admin"') && appScript.includes('data-edit-booking="${escapeHtml(booking.id)}"') && appScript.includes('id="admin-booking-form"') && dataScript.includes('client.rpc("update_booking_admin"'), "The admin dashboard should edit bookings through the protected database function");
-            assert(styles.includes(".booking-admin-edit") && styles.includes(".host-booking { display: flex; align-items: start; flex-wrap: wrap;"), "Admin booking controls should remain usable on narrow screens");
+            assert(styles.includes(".booking-admin-edit") && styles.includes(".host-booking { display: grid;") && styles.includes(".booking-status.status-pending") && styles.includes(".booking-status.status-confirmed"), "Admin booking totals and status colors should align consistently across screen sizes");
             assert(styles.includes(".topbar {") && styles.includes("min-height: 60px;") && styles.includes(".nav-link { position: relative; min-height: 42px;") && styles.includes("font-size: 13px; font-weight: 560;"), "The desktop header should remain easy to read at presentation size");
+            assert(styles.includes("grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);") && styles.includes(".nav-pill-group .nav-link.active::after { display: none; }") && styles.includes("height: 36px;") && styles.includes(".main-nav { justify-self: center; align-self: center; height: 44px;") && styles.includes("border-radius: 16px;") && styles.includes("margin: 12px auto 0;") && markup.includes('data-theme="dark"'), "The header should use centered navigation pills in an inset rounded container and keep dark mode as the first-visit default");
+            assert(styles.includes("background: #131b2e;") && styles.includes("border-right: 1px solid rgba(51, 65, 85, .4);") && styles.includes("padding: 0 24px;") && styles.includes("home-explore-link"), "Search controls should share the compact navy container and the hero CTA should have balanced spacing");
+            assert(styles.includes(".rating-chip-group {") && styles.includes(".saved-only-toggle {") && styles.includes(".filter-reset {") && appScript.includes('$("#saved-only-filter").addEventListener("change"'), "Stays filters should use rating chips, a separate saved-only toggle, and a working reset control");
             assert(styles.includes(".brand { display: inline-flex; align-items: center; gap: 8px;") && styles.includes("font-size: 24px; font-weight: 760;") && styles.includes(".brand-mark { width: 36px; height: 36px;"), "The Gather wordmark should fit the larger header");
-            assert(styles.includes("padding: 54px 0 42px;") && styles.includes("margin: 0 0 78px;") && styles.includes("padding: 0 0 80px;"), "Homepage sections should have clear, generous vertical separation");
-            assert(styles.includes(".brand-mark { width: 36px; height: 36px;") && styles.includes(".search-panel { margin-bottom: 51px;") && styles.includes(".home-discovery { padding-bottom: 55px;"), "The brand and section spacing should adapt for mobile");
-            assert(markup.includes("styles.css?v=20261202-stays-compact-12") && markup.includes("booking.js?v=20261202-listing-prices-10") && markup.includes("supabase-data.js?v=20261202-listing-prices-10") && markup.includes("app.js?v=20261202-compact-map-3"), "The updated visual style and scripts should bypass stale browser caches");
-            assert(styles.includes(".map-preview-slot .stay-map-section { position: relative; height: 231px;") && styles.includes(".offering-grid.list-view .card-photo-wrap { height: auto; min-height: 210px;") && styles.includes(".amenity-row:empty { display: none; }"), "The stays map and list cards should use the more compact layout");
+            assert(styles.includes(".home-featured-grid { grid-template-columns: repeat(4, minmax(0, 1fr));") && styles.includes(".recently-viewed-grid { grid-template-columns: repeat(4, minmax(0, 1fr));") && styles.includes("@media (max-width: 1023px)") && styles.includes("@media (max-width: 639px)"), "Home property rows should use four desktop columns and step down responsively");
+            assert(styles.includes(".app-shell { width: min(100%, 1440px);") && styles.includes(".travel-deal-banner {") && styles.includes("margin: 0 auto 24px;") && styles.includes(".home-featured-grid .offering-title-row h3,") && styles.includes("font-size: 22px;"), "The homepage should use a 1440px container, compact centered promo, and readable card typography");
+            assert(styles.includes(".recently-viewed-section { margin: 30px 0 48px; }") && markup.indexOf("</main>") < markup.indexOf('<footer class="site-footer">') && markup.indexOf('<footer class="site-footer">') < markup.indexOf('id="booking-policies"') && styles.includes("body.discover-view-active .site-footer { display: block; }") && styles.includes(".site-footer {") && styles.includes("padding: 24px;") && styles.includes("border-radius: 16px;") && styles.includes(".site-footer-inner"), "The compact rounded footer should contain policy disclosures and appear only on Discover");
+            assert(appScript.includes('document.body.classList.toggle("discover-view-active", tab === "home")') && styles.includes("display: none;") && styles.includes("body.discover-view-active .site-footer { display: block; }"), "Navigation should hide the footer on Stays and all non-Discover pages");
+            assert(markup.includes("styles.css?v=20261215-nav-filters-footer-12") && markup.includes("booking.js?v=20261215-core-checkout-2") && markup.includes("supabase-data.js?v=20261215-core-checkout-2") && markup.includes("app.js?v=20261215-nav-filters-footer-7"), "The updated visual style and scripts should bypass stale browser caches");
+            assert(styles.includes("body.stays-view-active #search-view .search-sticky-shelf::before { display: none; }") && styles.includes("background: var(--surface);"), "The Stays search panel should use the Discover surface without a duplicate shelf background");
+            assert(styles.includes("scrollbar-gutter: stable;") && styles.includes("min-height: 80px;") && styles.includes("height: 58px;") && styles.includes(".search-view .search-sticky-shelf .search-field input,\n  .search-view .search-sticky-shelf .search-field select { font-size: 14px; }") && styles.includes(".search-view .search-sticky-shelf :is(.date-range-summary, .occupancy-summary) { font-size: 13px; }"), "The desktop Stays search controls should match Discover sizing and typography");
+            assert(styles.includes('html[data-theme="dark"] .search-view .stay-filter-sidebar .filter-disclosure {') && styles.includes("background: transparent;"), "Dark-mode filter accordions should blend into the sidebar without filled boxes");
+            assert(styles.includes("body.stays-view-active #search-view .stay-filter-sidebar {\n    position: static;\n    height: 100%;\n    min-height: 0;\n    max-height: 100%;\n    overflow-y: auto;") && appScript.includes('disclosure.addEventListener("toggle"') && appScript.includes("stayFilterSidebar.scrollTop += overflow"), "Expanded filter options should remain reachable in the independently scrollable sidebar");
+            assert(markup.includes('class="hero-photo" data-open-offering="coron-cove" data-fallback-destination="Palawan"') && appScript.includes("offering.dataset.fallbackDestination") && markup.includes('id="home-trust-bar"') && markup.includes("Guest review highlights") && markup.includes("GCash, Maya &amp; card options") && markup.includes("Printable stay vouchers") && styles.includes("html[data-theme=\"dark\"] #home-stay-search input::placeholder { color: #94a3b8; opacity: 1; }"), "The Discover hero should open Coron or Palawan results, show concise trust notes, and keep its destination placeholder legible in dark mode");
+            assert(appScript.includes('"bgc-serviced-suite"') && appScript.includes("recent.concat(recommendations).slice(0, 4)") && appScript.includes("recent.length === 0"), "Home should fill the featured row and pad recently viewed stays only after the first visit");
+            assert((await fetch("./assets/stays/taal-vista-hotel-exterior.jpg")).ok && appScript.includes('"assets/stays/taal-vista-hotel-exterior.jpg": "Taal Vista Hotel exterior in Tagaytay"'), "Taal Vista should use a real local hotel photo with accurate alt text");
+            assert(markup.includes('<h1 id="stays-title">Stays across the Philippines</h1>') && !markup.includes('class="search-breadcrumb"'), "The stays page should have one clear heading and no decorative breadcrumb links");
+            assert(markup.includes('class="results-count" id="results-count"') && markup.includes('class="results-rate-note"') && styles.includes(".sort-select-label select { min-height: 40px") && styles.includes(".view-toggle-button { min-height: 38px") && styles.includes("#app-shell .category-badge-row {") && styles.includes("height: 28px;") && styles.includes("border-radius: 9999px;"), "Stays toolbar controls and category/status pills should use aligned, equal-height styling");
+            assert(appScript.includes("renderOfferingCard(offering)") && !appScript.includes('class="card-review-badge"') && !appScript.includes('class="property-facts"') && appScript.includes('class="category-badge-row card-perks-row"') && appScript.includes('class="offering-summary"') && appScript.includes('<strong>${filtered.length}</strong> ${filtered.length === 1 ? "stay" : "stays"}') && styles.includes(".search-results-heading h1") && styles.includes("-webkit-line-clamp: 1"), "Cards should prioritize the photo, essentials, one-line highlight, and price");
+            assert(styles.includes(".map-preview-slot { display: none;") && styles.includes(".map-view .map-preview-slot { display: block;") && styles.includes(".offering-grid.list-view .card-photo-wrap { height: auto; min-height: 210px;") && styles.includes(".amenity-row:empty { display: none; }"), "The map should be hidden outside Map mode while result cards remain compact");
             assert(markup.includes('<meta name="robots" content="noindex, nofollow">') && markup.includes('src="assets/stays/two-seasons-coron-island.jpg"'), "The presentation site should discourage search indexing and use the supplied Coron photo");
             assert(!markup.includes('class="photo-credits"'), "The public page should not show a photo-credit disclosure");
+          });
+          await testAsync("connects the eight OTA-style features to Gather", async function () {
+            const markup = await (await fetch("./index.html")).text();
+            const appScript = await (await fetch("./app.js")).text();
+            const styles = await (await fetch("./styles.css")).text();
+            const hotelSchema = await (await fetch("./supabase/schema.sql")).text();
+            const coreSchema = await (await fetch("./supabase-schema.sql")).text();
+            const dataScript = await (await fetch("./supabase-data.js")).text();
+            assert(appScript.includes('searchParams.set("destination"') && appScript.includes('searchParams.set("checkIn"') && appScript.includes('searchParams.set("checkOut"') && appScript.includes('searchParams.delete("city")') && appScript.includes('searchParams.delete("checkin")') && appScript.includes('searchParams.delete("checkout")') && appScript.includes("${stickySearchMarkup()}") && markup.includes('class="search-sticky-shelf"') && styles.includes(".search-view .search-sticky-shelf {") && styles.includes("top: 64px;") && styles.includes("z-index: 30;") && styles.includes("background: rgba(11, 18, 33, .95);"), "Stays search should use a full-width opaque sticky shelf while keeping detail-search links canonical");
+            assert(markup.includes('id="stay-results-column" role="region" aria-label="Stay listings" tabindex="0"') && appScript.includes('classList.toggle("stays-view-active", tab === "search")') && styles.includes("height: 100dvh;") && styles.includes("scroll-snap-type: y mandatory;") && styles.includes("scroll-snap-align: start;") && styles.includes("scroll-snap-stop: always;"), "Stays should lock the desktop viewport and snap only the independently scrolling listings column");
+            assert(styles.includes("background: #131b2e;") && styles.includes("border-bottom-color: rgba(51, 65, 85, .5);") && styles.includes("border-color: rgba(51, 65, 85, .5);"), "The dark Stays search bar should retain its original deep slate fill and subtle dividers");
+            assert(styles.includes("--bg-canvas: #080e1a;") && styles.includes("background: #0f172a;") && styles.includes("background: #131d31;") && styles.includes("rgba(59, 130, 246, .4)") && styles.includes("background: #2563eb;") && styles.includes("background: #1d4ed8;") && styles.includes("color: #94a3b8;"), "Stays dark mode should use distinct elevated surfaces, blue actions, and readable secondary text");
+            assert(styles.includes("height: 56px;") && styles.includes("padding: 12px 0;") && styles.includes("padding-top: 24px;") && styles.includes("justify-content: space-between;") && markup.includes('class="destination-chevron"') && appScript.includes('class="date-range-chevron" aria-hidden="true">▾') && appScript.includes('class="occupancy-chevron" aria-hidden="true">▾'), "The sticky search fields should remain 56px tall with centered dropdown carets and breathing room before results");
+            assert(appScript.includes("tile.openstreetmap.org/{z}/{x}/{y}.png") && appScript.includes("highlightOfferingCard(offering.id)") && markup.includes("Expand map"), "Leaflet should use OpenStreetMap tiles and marker clicks should highlight their result card");
+            assert(appScript.includes("data-room-availability") && appScript.includes("property.freeCancellation") && appScript.includes("hasDiscount") && hotelSchema.includes("get_property_availability"), "Availability, cancellation terms, and genuine discount prices should remain property-backed");
+            assert(appScript.includes("hotel-review-list") && appScript.includes("No published guest reviews yet") && hotelSchema.includes("location_score"), "Property reviews should remain published and clearly distinguish missing feedback");
+            assert(appScript.includes("updateFavoriteButtons") && appScript.includes("GatherData.setWishlist") && dataScript.includes('client.from("wishlists")'), "Wishlist hearts should update optimistically and persist to Supabase");
+            assert(appScript.includes("loyalty-points-preview") && appScript.includes("1 point per ₱100") && dataScript.includes("p_promo_code: details.promoCode"), "Hotel checkout should preview points and pass its validated promo code to the booking RPC");
+            assert(appScript.includes("Mobile number (+63)") && appScript.includes("+ Add promo code (e.g. PINAS10)") && appScript.includes('id="hotel-sticky-confirm"') && appScript.includes("Confirm Booking (${money(total.total)})") && styles.includes('html[data-theme="dark"] .checkout-modal :is(.booking-form, .hotel-checkout) label { color: #e2e8f0; }'), "Checkout should show phone, progressive promo/payment details, a live sticky total CTA, and readable dark labels");
+            assert(dataScript.includes("p_guest_phone: guestPhone") && dataScript.includes("p_payment_method: paymentMethod") && dataScript.includes("p_promo_code: promoCode") && coreSchema.includes("v_discount := round(v_base * 0.1)") && coreSchema.includes("v_discount := least(v_base, 500)"), "Core checkout should persist phone/payment details and apply both promo discounts in the booking RPC");
+            assert(appScript.includes("sendCancellationNotice(booking)") && appScript.includes('data-print-voucher') && coreSchema.includes("and checkin >= (now() at time zone 'Asia/Manila')::date"), "Eligible cancellations should free future inventory and notify the guest; vouchers should be printable");
+            assert(appScript.includes("gather-recently-viewed-properties") && appScript.includes(".slice(0, 4)") && markup.includes('id="recently-viewed-grid"'), "Recently viewed stays should persist and show up to four cards");
+          });
+          await testAsync("upgrades property details, My Trips, profile settings, and admin inventory", async function () {
+            const markup = await (await fetch("./index.html")).text();
+            const appScript = await (await fetch("./app.js")).text();
+            const dataScript = await (await fetch("./supabase-data.js")).text();
+            const coreSchema = await (await fetch("./supabase-schema.sql")).text();
+            const hotelSchema = await (await fetch("./supabase/schema.sql")).text();
+            const styles = await (await fetch("./styles.css")).text();
+            assert(appScript.includes('searchTerm = property.city') && appScript.includes('value = property.city') && markup.includes('id="property-lightbox"') && appScript.includes('class="hotel-gallery-all"') && styles.includes(".hotel-gallery-grid { position: relative;"), "Property details should prefill the destination and expose the five-tile lightbox gallery");
+            assert(appScript.includes('searchTerm = String(offering.location || "").split(",")[0].trim()') && appScript.includes('class="hotel-gallery-grid place-detail-gallery"') && appScript.includes("Photo not provided") && styles.includes(".place-amenities { grid-template-columns: repeat(3, minmax(0, 1fr));"), "Legacy property details should prefill their city and use real listing photos without implying missing photos are available");
+            assert(appScript.includes("Select Your Room") && appScript.includes("data-select-room=") && appScript.includes("selectHotelRoom(propertyId, roomId)") && dataScript.includes('client.rpc("get_room_availability"') && hotelSchema.includes("get_room_availability"), "Room choices should update a dated PHP estimate and query inventory for those dates");
+            assert(appScript.includes("Guest reviews") && appScript.includes("No published guest reviews yet") && appScript.includes("data-write-review=") && dataScript.includes("review.is_published && review.is_verified"), "Property reviews should use verified published feedback");
+            assert(appScript.includes('id="place-about"') && appScript.includes('data-show-all-amenities="${escapeHtml(property.id)}"') && appScript.includes("All <em>amenities.</em>") && appScript.includes('id="place-house-rules"'), "Property details should show a concise overview, progressive amenity disclosure, and house rules");
+            assert(appScript.includes("propertyOffering && propertyOffering.property && propertyOffering.property.rooms.find") && appScript.includes('booking.roomName || room && room.name || "Room details in booking"'), "Legacy booking vouchers should render without hotel room metadata");
+            assert(markup.includes('id="booking-reference-form"') && appScript.includes("bookingReferenceSearch") && appScript.includes("booking.accountId === currentUser.id"), "Reference lookup and vouchers should remain scoped to the signed-in guest’s trips");
+            assert(appScript.includes('class="voucher-reference">${escapeHtml(bookingReference(booking))}'), "Printable vouchers should show the same readable reference as My Trips");
+            assert(markup.includes('<html lang="en" data-theme="dark">') && markup.includes('id="theme-toggle"') && appScript.includes('gather-theme') && appScript.includes('applyTheme(savedThemePreference || "dark")') && !appScript.includes("prefers-color-scheme") && appScript.includes('aria-pressed'), "Dark mode should be the first-paint default while the accessible toggle persists explicit choices");
+            assert(styles.includes("--bg-canvas: #080e1a") && styles.includes("--bg-surface: #1e293b") && styles.includes("--bg-elevated: #263348") && styles.includes("--muted: #94a3b8") && styles.includes("#app-shell small") && styles.includes("font-variant-numeric: tabular-nums") && styles.includes(".home-featured-grid .offering-bottom") && styles.includes(".category-badge-row") && styles.includes(".recently-viewed-grid .offering-card") && styles.includes(".search-view .offering-grid .offering-bottom { margin-top: 0; }") && styles.includes('html[data-theme="dark"] .travel-deal-banner') && styles.includes('html[data-theme="dark"] .booking-policy-note') && styles.includes('html[data-theme="dark"] .site-disclosure') && styles.includes('html[data-theme="dark"] #app-shell .price { color: var(--ink); }') && styles.includes("html[data-theme=\"dark\"] option") && styles.includes("::-webkit-scrollbar-thumb") && styles.includes(".trip-chat-messages") && styles.includes(".map-price-marker") && styles.includes(".stay-filter-sidebar .category-pill.selected small") && styles.includes(".search-view .card-perks-row { justify-content: flex-start; }") && styles.includes(".checkout-steps") && styles.includes('html[data-theme="dark"] .home-featured-grid .offering-card { border-bottom-color: transparent; }'), "Both themes should keep readable contrast and support the streamlined home, cards, and checkout");
+            assert(appScript.includes("function bookingReference(booking)") && appScript.includes("Ref: <span>") && appScript.includes("bookingReference(booking).includes(bookingReferenceSearch)"), "My Trips should show and search the same PH-YYYY-XXXX reference instead of database UUIDs");
+            assert(appScript.includes('image.classList.contains("booking-photo")') && appScript.includes("assets/stays/two-seasons-coron-island.jpg") && appScript.includes("defaultCardHighlights") && appScript.includes("Booking by request") && !appScript.includes("Host confirmation required"), "Booking photos should fall back safely and cards should use concise highlights without negative or fabricated trust claims");
+            assert(appScript.includes('status-${statusClass}') && styles.includes(".booking-status.status-pending") && styles.includes(".booking-status.status-confirmed") && styles.includes(".booking-status.status-cancelled") && styles.includes(".booking-actions .button { min-height: 44px"), "My Trips statuses should be semantic and booking actions should meet touch-target sizing");
+            assert(markup.includes('id="admin-kpi-strip"') && markup.includes('id="admin-primary-tabs"') && markup.includes('data-admin-tab="bookings"') && markup.includes('data-admin-tab="properties"') && appScript.includes('adminActiveTab = "bookings"') && appScript.includes('admin-tab-booking-count') && appScript.includes('admin-tab-property-count') && markup.includes('id="admin-booking-filters"') && markup.includes('id="admin-property-search"') && markup.includes('data-admin-property-page="next"') && appScript.includes("renderManagerBookings(offerings, isAdmin)") && appScript.includes('data-manage-rooms="${escapeHtml(property && property.id || "")}"') && appScript.includes('data-delete-property="${escapeHtml(property.id)}"'), "Admin should keep KPI cards above switchable booking and property tabs, with live counts and existing listing actions");
+            assert(markup.includes('id="admin-property-search"') && appScript.includes("adminPropertyPage = 1") && appScript.includes('`${booking.name || ""} ${booking.email || ""} ${bookingReference(booking)}`') && appScript.includes('Reference: <strong>${escapeHtml(bookingReference(booking))}</strong>') && appScript.includes("host-booking-actions"), "Admin property and booking searches should filter records and show readable booking references");
+            assert(hotelSchema.includes("legacy_offering_id") && hotelSchema.includes("delete_property_listing") && dataScript.includes('client.rpc("delete_property_listing"') && dataScript.includes("legacyOfferingId: row.legacy_offering_id || null"), "Hotel inventory should link to a listing and archive properties through the protected database function");
+            assert(appScript.includes('data-account-action="wishlist"') && appScript.includes('data-account-action="profile"') && appScript.includes("openProfileSettings()") && appScript.includes('id="profile-enable-host-access"') && appScript.includes('Email address<input type="email"') && appScript.includes("activateHostAccount()") && dataScript.includes('client.rpc("update_gather_profile"') && coreSchema.includes("update_gather_profile") && hotelSchema.includes("update_gather_profile") && dataScript.includes('client.rpc("enable_gather_host_account")'), "Profile settings should show account details and offer host access on the existing account");
           });
           await testAsync("streams real AI replies through the authenticated Supabase proxy", async function () {
             const source = await (await fetch("./supabase-data.js")).text();
@@ -538,11 +852,12 @@
             assert(markup.includes('id="welcome-gate"') && markup.includes('aria-modal="true"') && markup.includes('id="welcome-dismiss"'), "The entry disclaimer should be dismissible");
             assert(!markup.includes('id="app-shell" inert') && !markup.includes("Presentation demo"), "The disclaimer should not block browsing or present the site as a demo");
             assert(markup.indexOf('id="welcome-gate"') < markup.indexOf('id="booking-modal"'), "The disclosure should appear before the sign-in dialog in the experience");
-            assert(markup.includes("A booking request is not a confirmed reservation") && markup.includes("Do not submit payment details"), "The disclaimer should explain that a request is not a reservation and Gather does not take payment");
+            assert(markup.includes("Verified Rates &amp; Availability") && markup.includes("Listed rates in Philippine Pesos (₱)") && markup.includes("Direct Property Reservations") && markup.includes("Safe Test &amp; Pay-at-Property Checkout") && markup.includes("I acknowledge these booking guidelines"), "The welcome checklist should explain rates, direct reservations, and safe test checkout");
             const appScript = await (await fetch("./app.js")).text();
             const styles = await (await fetch("./styles.css")).text();
-            assert(appScript.includes('classList.add("auth-modal")') && appScript.includes('[name="email"]'), "The auth dialog should be separately marked and focus its first field");
+            assert(appScript.includes('classList.add("auth-modal")') && appScript.includes('[name="email"]') && appScript.includes('placeholder="alex@gmail.com"') && appScript.includes("Booking.validateGuestName(formData.get(\"name\"))") && !appScript.includes('name="role"'), "Sign-up should use one shared account, a Gmail example, and a validated real name");
             assert(appScript.includes('openAuthModal("signup", "guest", { type: "booking", offeringId })') && appScript.includes('if (!currentUser || currentUser.isAnonymous)'), "An unauthenticated visitor should be prompted to create an account only on a booking request");
+            assert(appScript.includes('if (tab === "manage" && currentUser.role === "guest")') && appScript.includes('authIntent.type === "manage" && !isSignup && account.role === "guest"') && appScript.includes("GatherData.enableHostAccount()"), "A signed-in guest should get host access without registering or signing in again");
             assert(appScript.includes('if (window.sessionStorage.getItem("gather-booking-disclaimer-accepted") !== "true") showWelcomeGate()'), "The disclaimer should appear once per browser session");
             assert(styles.includes(".modal.auth-modal { width: min(100%, 640px)") && styles.includes(".auth-form input, .auth-form select { width: 100%; min-height: 52px") && styles.includes(".modal-backdrop.auth-backdrop"), "Sign-in should remain usable with accessible controls");
           });
@@ -554,7 +869,7 @@
             assert(shared.bookings.length === 0 && shared.favorites.length === 0, "Signed-out loading must not expose private bookings or favorites");
             assert(Array.isArray(shared.unavailableDates), "Public availability should be returned separately from private booking details");
           });
-          await testAsync("uploads listing photos to the host-owned public storage path", async function () {
+          await testAsync("uploads listing and property photos to their scoped public storage paths", async function () {
             const storage = window.GatherSupabase.client.storage;
             const originalFrom = storage.from;
             let uploaded = null;
@@ -576,6 +891,9 @@
               assert(uploaded.path.startsWith("host-123/stay-demo/") && uploaded.path.endsWith(".png"), "Photo path should be scoped to its host and listing");
               assert(uploaded.options.upsert === false && uploaded.type === "image/png", "Upload should preserve the image type without overwriting another image");
               assert(result.url.endsWith(uploaded.path), "Should return a public URL for the uploaded image");
+              const propertyResult = await window.GatherSupabase.uploadPropertyImage(file, "host-123", "property-456");
+              assert(uploaded.bucket === "property-images" && uploaded.path.startsWith("host-123/property-456/"), "Hotel and room photos should use the property storage bucket and scoped path");
+              assert(propertyResult.url.endsWith(uploaded.path), "Property photos should return their public storage URL");
               let invalidImageRejected = false;
               try {
                 await window.GatherSupabase.uploadListingImage(new File(["image"], "stay.svg", { type: "image/svg+xml" }), "host-123", "stay-demo");
@@ -649,6 +967,34 @@
                 caught = error.message;
               }
               assert(caught.includes("429") && caught.includes("Rate limit exceeded"), "Failed responses should expose the EmailJS error");
+            } finally {
+              window.GATHER_EMAIL_CONFIG = previousConfig;
+              window.fetch = previousFetch;
+            }
+          });
+          await testAsync("sends a hotel voucher using the required template variables", async function () {
+            const previousConfig = window.GATHER_EMAIL_CONFIG;
+            const previousFetch = window.fetch;
+            let requestBody = null;
+            window.GATHER_EMAIL_CONFIG = { serviceId: "service-test", guestTemplateId: "guest-template", publicKey: "public-test" };
+            window.fetch = async function (url, options) {
+              requestBody = JSON.parse(options.body);
+              return { ok: true };
+            };
+            try {
+              const sent = await window.GatherEmailNotifications.sendGuestVoucher({
+                id: "booking-1", reference: "PH-2030-A1B2", name: "Jamie Lee", email: "jamie@example.com",
+                guestPhone: "+639171234567", offeringName: "Sample Stay", propertyAddress: "Cebu City",
+                roomName: "Sea View Deluxe", checkin: "2030-01-07", checkout: "2030-01-10",
+                guestsCount: 2, paymentMethod: "gcash", paymentReference: "GC-1234", totalPrice: 17340
+              });
+              const params = requestBody.template_params;
+              assert(sent, "Voucher email should report success");
+              assert(requestBody.template_id === "guest-template", "Uses the dedicated guest voucher template");
+              assert(params.guest_name === "Jamie Lee" && params.booking_reference === "PH-2030-A1B2", "Includes the guest and booking reference variables");
+              assert(params.property_name === "Sample Stay" && params.property_address === "Cebu City" && params.room_name === "Sea View Deluxe", "Includes property and room details");
+              assert(params.check_in && params.check_out && params.guests_count === 2, "Includes dates and guest count");
+              assert(params.payment_method === "gcash" && params.total_price.includes("17,340"), "Includes payment selection and formatted PHP total");
             } finally {
               window.GATHER_EMAIL_CONFIG = previousConfig;
               window.fetch = previousFetch;

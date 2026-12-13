@@ -3,10 +3,16 @@ create extension if not exists pgcrypto;
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   name text not null check (char_length(name) between 2 and 80),
+  full_name text,
   email text,
+  phone text,
+  avatar_url text,
   role text not null check (role in ('guest', 'host')),
   created_at timestamptz not null default now()
 );
+alter table public.profiles add column if not exists full_name text;
+alter table public.profiles add column if not exists phone text;
+alter table public.profiles add column if not exists avatar_url text;
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles
   add constraint profiles_role_check check (role in ('guest', 'host', 'admin'));
@@ -50,20 +56,62 @@ create table if not exists public.bookings (
   nights integer not null check (nights > 0),
   guests integer not null check (guests > 0),
   price integer not null check (price > 0),
-  total integer not null check (total > 0),
+  total integer not null check (total >= 0),
   guest_name text not null,
   guest_email text,
   notes text not null default '',
-  status text not null default 'pending' check (status in ('pending', 'confirmed', 'cancelled')),
+  status text not null default 'pending' check (status in ('pending', 'confirmed', 'rejected', 'cancelled')),
+  payment_status text not null default 'unpaid' check (payment_status in ('unpaid', 'demo_paid', 'demo_refunded', 'not_applicable')),
   created_at timestamptz not null default now(),
+  total_price_php integer,
+  payment_method text not null default 'pay_at_property',
+  payment_reference text,
+  guest_phone text,
+  base_price_php integer,
+  vat_amount_php integer not null default 0,
+  discount_amount_php integer not null default 0,
   check (checkout > checkin),
-  check (nights = checkout - checkin),
-  check (total = price * nights)
+  check (nights = checkout - checkin)
 );
+
+alter table public.bookings add column if not exists total_price_php integer;
+alter table public.bookings add column if not exists payment_method text not null default 'pay_at_property';
+alter table public.bookings add column if not exists payment_reference text;
+alter table public.bookings add column if not exists guest_phone text;
+alter table public.bookings add column if not exists base_price_php integer;
+alter table public.bookings add column if not exists vat_amount_php integer not null default 0;
+alter table public.bookings add column if not exists discount_amount_php integer not null default 0;
+
+do $$
+declare
+  constraint_row record;
+begin
+  for constraint_row in
+    select conname, pg_get_constraintdef(oid) as definition
+    from pg_constraint
+    where conrelid = 'public.bookings'::regclass and contype = 'c'
+  loop
+    if constraint_row.definition ~ 'total.*price.*nights'
+      or constraint_row.definition ~ 'total > 0' then
+      execute format('alter table public.bookings drop constraint %I', constraint_row.conname);
+    end if;
+  end loop;
+end;
+$$;
+alter table public.bookings drop constraint if exists bookings_total_nonnegative_check;
+alter table public.bookings add constraint bookings_total_nonnegative_check check (total >= 0);
+alter table public.bookings drop constraint if exists bookings_payment_method_check;
+alter table public.bookings add constraint bookings_payment_method_check
+  check (payment_method in ('gcash', 'maya', 'card', 'pay_at_property'));
 
 alter table public.bookings drop constraint if exists bookings_status_check;
 alter table public.bookings
-  add constraint bookings_status_check check (status in ('pending', 'confirmed', 'cancelled'));
+  add constraint bookings_status_check check (status in ('pending', 'confirmed', 'rejected', 'cancelled'));
+alter table public.bookings
+  add column if not exists payment_status text not null default 'unpaid';
+alter table public.bookings drop constraint if exists bookings_payment_status_check;
+alter table public.bookings
+  add constraint bookings_payment_status_check check (payment_status in ('unpaid', 'demo_paid', 'demo_refunded', 'not_applicable'));
 alter table public.bookings alter column offering_id drop not null;
 alter table public.profiles alter column email drop not null;
 alter table public.bookings alter column guest_email drop not null;
@@ -71,6 +119,20 @@ alter table public.bookings drop constraint if exists bookings_offering_id_fkey;
 alter table public.bookings
   add constraint bookings_offering_id_fkey
   foreign key (offering_id) references public.offerings (id) on delete set null;
+
+create table if not exists public.booking_email_events (
+  id uuid primary key default gen_random_uuid(),
+  booking_id uuid not null references public.bookings (id) on delete cascade,
+  event_type text not null check (event_type in ('request_received', 'confirmed', 'rejected', 'cancelled', 'demo_paid', 'host_new_booking', 'host_booking_cancelled')),
+  delivery_status text not null default 'sending' check (delivery_status in ('sending', 'sent', 'failed')),
+  created_at timestamptz not null default now(),
+  unique (booking_id, event_type)
+);
+alter table public.booking_email_events drop constraint if exists booking_email_events_event_type_check;
+alter table public.booking_email_events add constraint booking_email_events_event_type_check
+  check (event_type in ('request_received', 'confirmed', 'rejected', 'cancelled', 'demo_paid', 'host_new_booking', 'host_booking_cancelled'));
+revoke all on public.booking_email_events from anon, authenticated;
+grant all on public.booking_email_events to service_role;
 
 create table if not exists public.favorites (
   user_id uuid not null references public.profiles (id) on delete cascade,
@@ -84,6 +146,20 @@ create index if not exists bookings_host_id_idx on public.bookings (host_id, che
 create index if not exists bookings_offering_dates_idx on public.bookings (offering_id, checkin, checkout);
 create index if not exists offerings_owner_id_idx on public.offerings (owner_id);
 
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+    and not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime'
+        and schemaname = 'public'
+        and tablename = 'bookings'
+    ) then
+    execute 'alter publication supabase_realtime add table public.bookings';
+  end if;
+end;
+$$;
+
 create or replace function public.create_gather_profile()
 returns trigger
 language plpgsql
@@ -92,12 +168,19 @@ set search_path = ''
 as $$
 declare
   requested_role text := new.raw_user_meta_data ->> 'role';
+  requested_name text := nullif(trim(new.raw_user_meta_data ->> 'name'), '');
 begin
+  if requested_name is null or char_length(requested_name) not between 2 and 80 then
+    raise exception 'Enter your real name between 2 and 80 characters.';
+  end if;
+  if requested_name ~ '[0-9]' then
+    raise exception 'Enter your real name without numbers.';
+  end if;
   insert into public.profiles (id, name, email, role)
   values (
     new.id,
     coalesce(
-      nullif(trim(new.raw_user_meta_data ->> 'name'), ''),
+      requested_name,
       nullif(split_part(coalesce(new.email, ''), '@', 1), ''),
       'Gather guest'
     ),
@@ -131,12 +214,73 @@ grant execute on function public.is_gather_admin() to authenticated;
 alter table public.profiles enable row level security;
 alter table public.offerings enable row level security;
 alter table public.bookings enable row level security;
+alter table public.booking_email_events enable row level security;
 alter table public.favorites enable row level security;
 
 drop policy if exists "Profiles are visible to their owner" on public.profiles;
 create policy "Profiles are visible to their owner"
   on public.profiles for select to authenticated
   using (id = (select auth.uid()) or public.is_gather_admin());
+
+create or replace function public.update_gather_profile(p_full_name text, p_phone text)
+returns public.profiles
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_profile public.profiles;
+  v_name text := trim(coalesce(p_full_name, ''));
+  v_phone text := trim(coalesce(p_phone, ''));
+begin
+  if auth.uid() is null then raise exception 'Sign in to update your profile.'; end if;
+  if char_length(v_name) not between 2 and 80 then
+    raise exception 'Full name must be between 2 and 80 characters.';
+  end if;
+  if v_name ~ '[0-9]' then
+    raise exception 'Enter your real name without numbers.';
+  end if;
+  if v_phone <> '' and v_phone !~ '^\+639[0-9]{9}$' then
+    raise exception 'Enter a Philippine mobile number in +639XXXXXXXXX format.';
+  end if;
+  update public.profiles
+  set name = v_name, full_name = v_name, phone = nullif(v_phone, '')
+  where id = auth.uid()
+  returning * into v_profile;
+  if not found then raise exception 'Your Gather profile could not be found.'; end if;
+  return v_profile;
+end;
+$$;
+revoke all on function public.update_gather_profile(text, text) from public;
+grant execute on function public.update_gather_profile(text, text) to authenticated;
+
+create or replace function public.enable_gather_host_account()
+returns public.profiles
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_profile public.profiles;
+begin
+  if auth.uid() is null then raise exception 'Sign in to enable host access.'; end if;
+  if exists (select 1 from auth.users where id = auth.uid() and is_anonymous) then
+    raise exception 'Create a full Gather account before listing a place.';
+  end if;
+  update public.profiles
+  set role = 'host'
+  where id = auth.uid() and role = 'guest'
+  returning * into v_profile;
+  if not found then
+    select * into v_profile from public.profiles where id = auth.uid();
+    if not found then raise exception 'Your Gather profile could not be found.'; end if;
+    if v_profile.role not in ('host', 'admin') then raise exception 'Host access could not be enabled.'; end if;
+  end if;
+  return v_profile;
+end;
+$$;
+revoke all on function public.enable_gather_host_account() from public;
+grant execute on function public.enable_gather_host_account() to authenticated;
 
 drop policy if exists "Offerings are publicly readable" on public.offerings;
 create policy "Offerings are publicly readable"
@@ -235,12 +379,18 @@ as $$
   where b.status = 'confirmed' and b.checkout >= (now() at time zone 'Asia/Manila')::date;
 $$;
 
+drop function if exists public.create_booking(text, date, date, integer, text);
+
 create or replace function public.create_booking(
   p_offering_id text,
   p_checkin date,
   p_checkout date,
   p_guests integer,
-  p_notes text default ''
+  p_notes text default '',
+  p_guest_phone text default null,
+  p_payment_method text default 'pay_at_property',
+  p_payment_reference text default null,
+  p_promo_code text default null
 )
 returns public.bookings
 language plpgsql
@@ -252,6 +402,14 @@ declare
   v_profile public.profiles;
   v_offering public.offerings;
   v_nights integer;
+  v_base integer;
+  v_vat integer := 0;
+  v_discount integer := 0;
+  v_total integer;
+  v_payment_method text := lower(coalesce(p_payment_method, 'pay_at_property'));
+  v_payment_reference text := nullif(btrim(coalesce(p_payment_reference, '')), '');
+  v_guest_phone text := nullif(btrim(coalesce(p_guest_phone, '')), '');
+  v_promo_code text := upper(btrim(coalesce(p_promo_code, '')));
   v_booking public.bookings;
 begin
   if v_user_id is null then raise exception 'Sign in to reserve a stay.'; end if;
@@ -271,6 +429,16 @@ begin
   if not (extract(dow from p_checkin)::smallint = any(v_offering.days)) then
     raise exception 'This stay is not available for check-in on that day.';
   end if;
+  if v_guest_phone is not null and v_guest_phone !~ '^\+639[0-9]{9}$' then
+    raise exception 'Enter a Philippine mobile number in +63 9XX XXX XXXX format.';
+  end if;
+  if v_payment_method not in ('gcash', 'maya', 'card', 'pay_at_property') then
+    raise exception 'Choose a supported payment preference.';
+  end if;
+  if v_payment_method in ('gcash', 'maya')
+    and (v_payment_reference is null or v_payment_reference !~ '^[A-Za-z0-9-]{4,32}$') then
+    raise exception 'Enter a 4–32 character mock reference for your e-wallet selection.';
+  end if;
 
   perform pg_advisory_xact_lock(hashtext(p_offering_id));
   if exists (
@@ -281,14 +449,28 @@ begin
     raise exception 'This stay is not available for those dates. Choose a different stay or dates.';
   end if;
 
+  v_base := v_offering.price * v_nights;
+  if v_promo_code = 'PINAS10' then
+    v_discount := round(v_base * 0.1);
+  elsif v_promo_code = 'STAYCATION500' then
+    v_discount := least(v_base, 500);
+  elsif v_promo_code <> '' then
+    raise exception 'That promo code is not valid.';
+  end if;
+  v_total := greatest(0, v_base - v_discount);
+
   insert into public.bookings (
     offering_id, guest_id, host_id, offering_name, category, location, image,
-    checkin, checkout, nights, guests, price, total, guest_name, guest_email, notes, status
+    checkin, checkout, nights, guests, price, total, guest_name, guest_email,
+    notes, status, payment_method, payment_reference, guest_phone,
+    base_price_php, vat_amount_php, discount_amount_php, total_price_php
   ) values (
     v_offering.id, v_user_id, v_offering.owner_id, v_offering.name, v_offering.category,
     v_offering.location, v_offering.image, p_checkin, p_checkout, v_nights,
-    p_guests, v_offering.price, v_offering.price * v_nights, v_profile.name,
-    v_profile.email, left(coalesce(p_notes, ''), 400), 'pending'
+    p_guests, v_offering.price, v_total, v_profile.name,
+    v_profile.email, left(coalesce(p_notes, ''), 400), 'pending',
+    v_payment_method, v_payment_reference, v_guest_phone,
+    v_base, v_vat, v_discount, v_total
   ) returning * into v_booking;
   return v_booking;
 end;
@@ -304,10 +486,12 @@ declare
   v_booking public.bookings;
 begin
   update public.bookings
-  set status = 'cancelled'
+  set status = 'cancelled',
+      payment_status = case when payment_status = 'demo_paid' then 'demo_refunded' else 'not_applicable' end
   where id = p_booking_id
     and (guest_id = auth.uid() or public.is_gather_admin())
     and status in ('pending', 'confirmed')
+    and checkin >= (now() at time zone 'Asia/Manila')::date
   returning * into v_booking;
   if not found then raise exception 'This reservation could not be cancelled.'; end if;
   return v_booking;
@@ -339,7 +523,7 @@ begin
   if not public.is_gather_admin() then
     raise exception 'Only a Gather administrator can edit booking details.';
   end if;
-  if p_status is null or p_status not in ('pending', 'confirmed', 'cancelled') then
+  if p_status is null or p_status not in ('pending', 'confirmed', 'rejected', 'cancelled') then
     raise exception 'Choose a valid booking status.';
   end if;
   if p_checkin is null or p_checkout is null or p_checkout <= p_checkin then
@@ -394,10 +578,88 @@ begin
       guest_name = trim(p_guest_name),
       guest_email = nullif(lower(trim(coalesce(p_guest_email, ''))), ''),
       notes = left(coalesce(p_notes, ''), 400),
-      status = p_status
+      status = p_status,
+      payment_status = case
+        when p_status in ('rejected', 'cancelled') then
+          case when payment_status = 'demo_paid' then 'demo_refunded' else 'not_applicable' end
+        when p_status = 'pending' then 'unpaid'
+        else payment_status
+      end
   where id = p_booking_id
   returning * into v_booking;
   if not found then raise exception 'This booking could not be found.'; end if;
+  return v_booking;
+end;
+$$;
+
+create or replace function public.update_booking_status(p_booking_id uuid, p_status text)
+returns public.bookings
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_booking public.bookings;
+begin
+  if p_status is null or p_status not in ('confirmed', 'rejected') then
+    raise exception 'Choose accept or reject for this booking request.';
+  end if;
+
+  select * into v_booking
+  from public.bookings
+  where id = p_booking_id
+  for update;
+  if not found then raise exception 'This booking request could not be found.'; end if;
+  if v_booking.status <> 'pending' then raise exception 'Only pending requests can be accepted or rejected.'; end if;
+  if p_status = 'confirmed' and v_booking.offering_id is null then
+    raise exception 'This listing is no longer available for confirmation.';
+  end if;
+  if v_booking.host_id is distinct from auth.uid() and not public.is_gather_admin() then
+    raise exception 'Only this listing’s host or a Gather administrator can decide the request.';
+  end if;
+
+  if p_status = 'confirmed' then
+    perform pg_advisory_xact_lock(hashtext(v_booking.offering_id));
+    if exists (
+      select 1 from public.bookings b
+      where b.id <> p_booking_id
+        and b.offering_id = v_booking.offering_id
+        and b.status = 'confirmed'
+        and b.checkin < v_booking.checkout
+        and b.checkout > v_booking.checkin
+    ) then
+      raise exception 'Another confirmed booking overlaps those dates.';
+    end if;
+  end if;
+
+  update public.bookings
+  set status = p_status,
+      payment_status = case when p_status = 'rejected' then 'not_applicable' else 'unpaid' end
+  where id = p_booking_id
+  returning * into v_booking;
+  return v_booking;
+end;
+$$;
+
+create or replace function public.simulate_gcash_payment(p_booking_id uuid)
+returns public.bookings
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_booking public.bookings;
+begin
+  update public.bookings
+  set payment_status = 'demo_paid'
+  where id = p_booking_id
+    and guest_id = auth.uid()
+    and status = 'confirmed'
+    and payment_status = 'unpaid'
+  returning * into v_booking;
+  if not found then
+    raise exception 'Only the guest can complete the demo GCash step after the host accepts the request.';
+  end if;
   return v_booking;
 end;
 $$;
@@ -416,21 +678,26 @@ begin
     raise exception 'You can only remove your own listing or manage listings as an administrator.';
   end if;
   update public.bookings
-  set status = 'cancelled'
+  set status = 'cancelled',
+      payment_status = case when payment_status = 'demo_paid' then 'demo_refunded' else 'not_applicable' end
   where offering_id = p_offering_id and status in ('pending', 'confirmed');
   delete from public.offerings
   where id = p_offering_id and (owner_id = auth.uid() or public.is_gather_admin());
 end;
 $$;
 
-revoke all on function public.create_booking(text, date, date, integer, text) from public;
+revoke all on function public.create_booking(text, date, date, integer, text, text, text, text, text) from public;
 revoke all on function public.cancel_booking(uuid) from public;
 revoke all on function public.update_booking_admin(uuid, text, date, date, integer, integer, text, text, text, text) from public;
+revoke all on function public.update_booking_status(uuid, text) from public;
+revoke all on function public.simulate_gcash_payment(uuid) from public;
 revoke all on function public.delete_offering(text) from public;
 revoke all on function public.get_unavailable_dates() from public;
-grant execute on function public.create_booking(text, date, date, integer, text) to authenticated;
+grant execute on function public.create_booking(text, date, date, integer, text, text, text, text, text) to authenticated;
 grant execute on function public.cancel_booking(uuid) to authenticated;
 grant execute on function public.update_booking_admin(uuid, text, date, date, integer, integer, text, text, text, text) to authenticated;
+grant execute on function public.update_booking_status(uuid, text) to authenticated;
+grant execute on function public.simulate_gcash_payment(uuid) to authenticated;
 grant execute on function public.delete_offering(text) to authenticated;
 grant execute on function public.get_unavailable_dates() to anon, authenticated;
 

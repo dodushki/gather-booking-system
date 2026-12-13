@@ -30,7 +30,9 @@ try {
         $bytes = [IO.File]::ReadAllBytes($filePath)
         $context.Response.ContentType = $contentType
         $context.Response.ContentLength64 = $bytes.Length
-        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+        if ($context.Request.HttpMethod -ne "HEAD") {
+            $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+        }
         $context.Response.Close()
     }
 }

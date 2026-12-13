@@ -1,29 +1,33 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f5f1e7">
+    <meta name="theme-color" content="#0f172a">
     <meta name="robots" content="noindex, nofollow">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' https://unpkg.com 'unsafe-inline'; img-src 'self' data: blob: https://gcrxsoacrdzyksutwjga.supabase.co https://images.unsplash.com https://server.arcgisonline.com; connect-src 'self' https://gcrxsoacrdzyksutwjga.supabase.co https://api.emailjs.com; font-src 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' https://unpkg.com 'unsafe-inline'; img-src 'self' data: blob: https://gcrxsoacrdzyksutwjga.supabase.co https://images.unsplash.com https://*.tile.openstreetmap.org; connect-src 'self' https://gcrxsoacrdzyksutwjga.supabase.co https://api.emailjs.com; font-src 'self'">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta http-equiv="X-Content-Type-Options" content="nosniff">
     <meta name="description" content="Find your place to stay. Browse thoughtful spaces, check your dates, and book with Gather.">
     <title>Gather — Places that feel like somewhere</title>
-    <link rel="stylesheet" href="styles.css?v=20261202-stays-compact-12">
+    <link rel="stylesheet" href="styles.css?v=20261215-nav-filters-footer-12">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   </head>
-  <body>
+  <body class="discover-view-active">
     <div class="app-shell" id="app-shell">
       <header class="topbar">
         <a class="brand" href="#home" aria-label="Gather home" data-tab-link="home"><span class="brand-mark" aria-hidden="true">g</span><span>gather<span class="brand-period">.</span></span></a>
-        <nav class="main-nav" aria-label="Main navigation">
+        <nav class="main-nav nav-pill-group" aria-label="Main navigation">
           <button class="nav-link active" type="button" data-tab-link="home">Discover</button>
           <button class="nav-link" type="button" data-tab-link="search">Stays</button>
-          <button class="nav-link" type="button" data-tab-link="bookings">My trips <span class="nav-count" id="booking-count">0</span></button>
+          <button class="nav-link" type="button" data-tab-link="bookings">My trips <span class="nav-count" id="booking-count" hidden>0</span></button>
         </nav>
         <div class="header-actions">
           <button class="nav-link host-link" id="manage-nav-link" type="button" data-tab-link="manage"><span id="manage-nav-label">Host with Gather</span> <span aria-hidden="true">↗</span></button>
+          <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode">
+            <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.4A8.4 8.4 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z"></path></svg>
+            <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
+          </button>
           <button type="button" class="profile-button" id="account-button" aria-expanded="false" aria-controls="account-dropdown"><span class="profile-dot" aria-hidden="true">G</span><span id="account-button-label">Sign in</span></button>
         </div>
       </header>
@@ -35,23 +39,27 @@
               <h1 id="home-title">Find your own<br><em>way to stay.</em></h1>
               <p class="hero-text">A city weekend, a cool mountain morning, or a few slow days by the sea. Start with the place that feels right.</p>
               <a class="text-link home-explore-link" href="#search" data-tab-link="search">Explore the collection <span aria-hidden="true">→</span></a>
-              <div class="hero-highlights" aria-label="About Gather"><span><strong>Made for the Philippines</strong><small>Local places, familiar prices</small></span><span><strong>Browse first</strong><small>Sign in only when you book</small></span></div>
             </div>
-            <div class="hero-photo">
+            <button type="button" class="hero-photo" data-open-offering="coron-cove" data-fallback-destination="Palawan" aria-label="Explore Two Seasons Coron Island Resort in Coron, Palawan">
               <img src="assets/stays/two-seasons-coron-island.jpg" alt="Entrance sign at Two Seasons Coron Island Resort" fetchpriority="high">
               <span class="hero-photo-caption"><span class="caption-spark">✳</span> CORON · PALAWAN · PHILIPPINES</span>
-              <div class="hero-photo-note"><span>Take the scenic way.</span><strong>Find a stay that feels like yours</strong></div>
-            </div>
+              <span class="hero-photo-note"><span>Take the scenic way.</span><strong>Find a stay that feels like yours</strong></span>
+            </button>
           </section>
 
           <section class="search-panel" aria-label="Plan your stay">
             <form class="search-grid stay-search-form" id="home-stay-search">
-              <label class="search-field destination-field"><span class="field-label">DESTINATION</span><span class="field-icon" aria-hidden="true">⌕</span><input name="destination" data-search-field="destination" type="search" maxlength="100" placeholder="Where would you like to go?" autocomplete="off" aria-label="Destination"></label>
+              <label class="search-field destination-field"><span class="field-label">DESTINATION</span><span class="field-icon" aria-hidden="true">⌕</span><input name="destination" data-search-field="destination" type="search" list="destination-suggestions" maxlength="100" placeholder="Where would you like to go?" autocomplete="off" aria-label="Destination"></label>
               <div class="search-field date-range-field" data-date-range-control="home"></div>
               <div class="search-field guest-field occupancy-field" data-occupancy-control="home"></div>
               <button class="search-submit" type="submit"><span aria-hidden="true">⌕</span> Explore stays</button>
             </form>
           </section>
+          <div class="home-trust-bar" id="home-trust-bar" role="group" aria-label="Booking highlights">
+            <span class="home-trust-item"><span class="home-trust-icon" aria-hidden="true">✓</span>Guest review highlights</span>
+            <span class="home-trust-item"><span class="home-trust-icon" aria-hidden="true">✓</span>GCash, Maya &amp; card options</span>
+            <span class="home-trust-item"><span class="home-trust-icon" aria-hidden="true">✓</span>Printable stay vouchers</span>
+          </div>
 
           <section class="home-discovery" aria-labelledby="destinations-title">
             <div class="section-heading home-section-heading">
@@ -65,6 +73,10 @@
               <button type="button" class="destination-card destination-vigan" data-destination="Vigan"><span>Step back in time</span><strong>Vigan</strong><small>Heritage homes &amp; old streets</small></button>
             </div>
           </section>
+          <section class="travel-deal-banner" aria-label="Philippine travel deal">
+            <div><p class="eyebrow">A LITTLE MORE ROOM TO ROAM</p><h2>Save 10% on your next stay</h2><p>Use this promo code at checkout on eligible bookings.</p></div>
+            <div class="promo-code-copy"><code>PINAS10</code><button class="button button-outline" type="button" data-copy-promo="PINAS10">Copy code</button></div>
+          </section>
 
           <section class="home-featured" aria-labelledby="featured-title">
             <div class="section-heading">
@@ -73,61 +85,95 @@
             </div>
             <div class="home-featured-grid" id="home-featured-grid"></div>
           </section>
-          <section class="how-it-works" aria-labelledby="how-title">
-            <p class="eyebrow">A CLEARER WAY TO PLAN</p><h2 id="how-title">From daydream to <em>booking request.</em></h2>
-            <div class="steps-grid"><article><span>01</span><h3>Explore</h3><p>Find Philippine stays by place, dates, guests, and the details that matter to you.</p></article><article><span>02</span><h3>Compare</h3><p>Review the location, capacity, nightly estimate, and availability notes before choosing.</p></article><article><span>03</span><h3>Request</h3><p>Send a request and track it in My trips. Confirm final availability and terms with the property.</p></article></div>
+          <section class="recently-viewed-section" id="recently-viewed-section" aria-labelledby="recently-viewed-title" hidden>
+            <div class="section-heading"><div><p class="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2 id="recently-viewed-title">Continue your <em>search.</em></h2></div></div>
+            <div class="recently-viewed-grid" id="recently-viewed-grid"></div>
           </section>
-          <footer class="page-footer"><a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a><span>Stay somewhere that stays with you.</span><a href="#manage" data-tab-link="manage">Have a place to share? <strong>List with Gather →</strong></a></footer>
         </section>
 
-        <section class="view search-view" id="search-view" aria-labelledby="search-title" hidden>
-          <div class="search-page-heading"><div><p class="eyebrow">YOUR NEXT STOP STARTS HERE</p><h1 id="search-title">Find a stay that <em>fits.</em></h1><p>Compare real places across the Philippines. Rates and availability are estimates until confirmed with the property.</p></div></div>
-          <section class="search-panel search-page-panel" aria-label="Update your stay search">
-            <form class="search-grid stay-search-form" id="results-stay-search">
-              <label class="search-field destination-field"><span class="field-label">DESTINATION</span><span class="field-icon" aria-hidden="true">⌕</span><input name="destination" data-search-field="destination" type="search" maxlength="100" placeholder="Any destination" autocomplete="off" aria-label="Destination"></label>
-              <div class="search-field date-range-field" data-date-range-control="results"></div>
-              <div class="search-field guest-field occupancy-field" data-occupancy-control="results"></div>
-              <button class="search-submit" type="submit"><span aria-hidden="true">⌕</span> Update search</button>
-            </form>
-          </section>
-          <nav class="search-breadcrumb" aria-label="Breadcrumb"><a href="#home" data-tab-link="home">Home</a><span aria-hidden="true">›</span><span>Philippines</span><span aria-hidden="true">›</span><span id="search-breadcrumb-location">All destinations</span></nav>
-          <section class="discovery search-discovery" id="stays" aria-labelledby="stays-title">
+        <section class="view search-view" id="search-view" aria-labelledby="stays-title" hidden>
+          <div class="search-sticky-shelf">
+            <section class="search-panel search-page-panel" aria-label="Update your stay search">
+              <form class="search-grid stay-search-form" id="results-stay-search">
+                <label class="search-field destination-field"><span class="field-label">DESTINATION</span><span class="field-icon" aria-hidden="true">⌕</span><input name="destination" data-search-field="destination" type="search" list="destination-suggestions" maxlength="100" placeholder="Any destination" autocomplete="off" aria-label="Destination"><span class="destination-chevron" aria-hidden="true">▾</span></label>
+                <div class="search-field date-range-field" data-date-range-control="results"></div>
+                <div class="search-field guest-field occupancy-field" data-occupancy-control="results"></div>
+                <button class="search-submit" type="submit"><span aria-hidden="true">⌕</span> Update search</button>
+              </form>
+            </section>
+          </div>
+          <section class="discovery search-discovery" id="stays" aria-label="Available stays">
             <div class="section-heading search-results-heading">
-              <div><p class="eyebrow">GATHER STAYS · PHILIPPINES</p><h2 id="stays-title">Find a stay for your trip</h2><p class="search-results-subtitle" id="results-dates"></p></div>
+              <div><h1 id="stays-title">Stays across the Philippines</h1><p class="search-results-subtitle" id="results-dates"></p></div>
               <div class="results-toolbar">
+                <span class="results-count" id="results-count" aria-live="polite"></span>
                 <label class="sort-select-label" for="sort-select"><span>Sort by</span><select id="sort-select" aria-label="Sort stays"><option value="recommended">Gather picks</option><option value="price">Lowest price</option><option value="rating">Top rated</option><option value="reviews">Most reviewed</option></select></label>
-                <div class="view-toggle" id="results-view-toggle" role="group" aria-label="Results layout"><button type="button" class="view-toggle-button selected" data-view-mode="list" aria-pressed="true" aria-label="List view"><span aria-hidden="true">☷</span><span>List</span></button><button type="button" class="view-toggle-button" data-view-mode="grid" aria-pressed="false" aria-label="Grid view"><span aria-hidden="true">▦</span><span>Grid</span></button></div>
+                <div class="view-toggle" id="results-view-toggle" role="group" aria-label="Results layout"><button type="button" class="view-toggle-button selected" data-view-mode="list" aria-pressed="true" aria-label="List view"><span aria-hidden="true">☷</span><span>List</span></button><button type="button" class="view-toggle-button" data-view-mode="grid" aria-pressed="false" aria-label="Grid view"><span aria-hidden="true">▦</span><span>Grid</span></button><button type="button" class="view-toggle-button" data-view-mode="map" aria-pressed="false" aria-label="Map view"><span aria-hidden="true">⌖</span><span>Map</span></button></div>
+                <span class="results-rate-note" title="Estimated rates. Confirm availability and final pricing with the property.">Estimated rates · confirm with property</span>
               </div>
             </div>
             <div class="stay-results-layout" id="stay-results-layout">
               <div class="map-preview-slot" id="map-preview-slot">
                 <section class="stay-map-section" aria-labelledby="stay-map-title">
-                  <div class="map-heading"><div><p class="eyebrow" id="map-heading-kicker">EXPLORE BY MAP</p><h3 id="stay-map-title">Find stays across the Philippines</h3></div><div class="map-heading-actions"><span id="map-status" role="status">Loading map…</span></div></div>
+                  <div class="map-heading"><div><p class="eyebrow" id="map-heading-kicker">EXPLORE BY MAP</p><h3 id="stay-map-title">Stays near your search</h3></div><div class="map-heading-actions"><span id="map-status" role="status">Loading map…</span></div></div>
                   <div id="stay-map" role="region" aria-label="Map of available Gather stays in the Philippines"></div>
                   <p class="map-attribution">Approximate stay areas. Philippines boundary: <a href="https://www.geoboundaries.org/" target="_blank" rel="noopener noreferrer">geoBoundaries</a> / OCHA Philippines &amp; NAMRIA, CC BY 3.0 IGO.</p>
                 </section>
-                <button type="button" class="map-control-button" id="expand-map" aria-expanded="false" aria-controls="stay-map">Show on map</button>
+                <button type="button" class="map-control-button" id="expand-map" aria-label="Expand map" aria-expanded="false" aria-controls="stay-map"><svg class="map-eye-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>Expand map</span></button>
               </div>
               <aside class="stay-filter-sidebar" aria-label="Filter stays">
-                <h3 class="filter-sidebar-title">Filter stays</h3>
-                <section class="stay-filter-group"><h4>Stay type</h4><div class="category-row" id="category-filters" aria-label="Filter by stay type"></div></section>
-                <details class="filter-disclosure">
-                  <summary>Budget &amp; guest rating</summary>
+                <div class="filter-sidebar-header"><h3 class="filter-sidebar-title">Filter stays</h3><button class="filter-reset" id="reset-stay-filters" type="button">Reset</button></div>
+                <details class="filter-disclosure" open>
+                  <summary>Budget</summary>
                   <div class="comparison-filters">
                     <label class="range-filter"><span>Price per night up to <strong id="max-price-label">₱50,000</strong></span><input id="max-price-filter" type="range" min="1000" max="50000" step="500" value="50000"></label>
-                    <label class="rating-filter"><span>Guest rating</span><select id="min-rating-filter"><option value="0">Any rating</option><option value="4">4+ Very good</option><option value="4.5">4.5+ Wonderful</option><option value="4.8">4.8+ Exceptional</option></select></label>
+                  </div>
+                </details>
+                <details class="filter-disclosure" open>
+                  <summary>Guest rating</summary>
+                  <div class="rating-chip-group" id="rating-filters" role="group" aria-label="Minimum guest rating">
+                    <button class="rating-chip selected" type="button" data-rating-filter="0" aria-pressed="true">Any</button>
+                    <button class="rating-chip" type="button" data-rating-filter="4.5" aria-pressed="false">4.5+</button>
+                    <button class="rating-chip" type="button" data-rating-filter="4" aria-pressed="false">4.0+</button>
+                    <button class="rating-chip" type="button" data-rating-filter="3.5" aria-pressed="false">3.5+</button>
+                  </div>
+                </details>
+                <section class="stay-filter-group"><h4>Stay type</h4><div class="category-row" id="category-filters" aria-label="Filter by stay type"></div></section>
+                <label class="saved-only-toggle" for="saved-only-filter"><input id="saved-only-filter" type="checkbox" disabled><span>Saved only</span><small id="saved-count">0</small></label>
+                <details class="filter-disclosure">
+                  <summary>Region</summary>
+                  <label class="select-filter" for="region-filter">Choose a region<select id="region-filter"><option value="">All regions</option><option>National Capital Region</option><option>Western Visayas</option><option>MIMAROPA</option><option>Central Visayas</option><option>Cordillera Administrative Region</option><option>CALABARZON</option><option>Caraga</option><option>Ilocos Region</option></select></label>
+                </details>
+                <details class="filter-disclosure">
+                  <summary>Amenities</summary>
+                  <div class="amenity-filters">
+                    <label><input type="checkbox" data-amenity-filter value="Free Wi-Fi">Free Wi-Fi</label>
+                    <label><input type="checkbox" data-amenity-filter value="Backup Generator">Backup Generator</label>
+                    <label><input type="checkbox" data-amenity-filter value="Beachfront">Beachfront</label>
+                    <label><input type="checkbox" data-amenity-filter value="Swimming Pool">Swimming Pool</label>
+                    <label><input type="checkbox" data-amenity-filter value="Free Breakfast">Free Breakfast</label>
+                    <label><input type="checkbox" data-amenity-filter value="Air Conditioning">Air Conditioning</label>
+                    <label><input type="checkbox" data-amenity-filter value="Pet-Friendly">Pet-Friendly</label>
+                    <label><input type="checkbox" data-amenity-filter value="Free Parking">Free Parking</label>
+                  </div>
+                </details>
+                <details class="filter-disclosure">
+                  <summary>Payment options</summary>
+                  <div class="amenity-filters">
+                    <label><input type="checkbox" data-payment-filter value="gcash">GCash</label>
+                    <label><input type="checkbox" data-payment-filter value="maya">Maya</label>
+                    <label><input type="checkbox" data-payment-filter value="card">Credit/debit card</label>
+                    <label><input type="checkbox" data-payment-filter value="pay_at_property">Pay at property</label>
                   </div>
                 </details>
               </aside>
-              <div class="stay-results-column">
-                <div class="result-summary"><span id="results-count"></span><span>Indicative prices · contact properties to confirm</span></div>
+              <div class="stay-results-column" id="stay-results-column" role="region" aria-label="Stay listings" tabindex="0">
                 <div class="offering-grid" id="offering-grid" aria-live="polite"></div>
                 <div class="empty-state hidden" id="empty-offerings"><span class="empty-icon" aria-hidden="true">⌕</span><h3>No places for those dates</h3><p>Try a different destination, guest count, or check-in date.</p><button class="button button-outline" id="clear-filters" type="button">Clear filters</button></div>
               </div>
               <div class="expanded-map-column" id="expanded-map-column" hidden></div>
             </div>
           </section>
-          <footer class="page-footer"><a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a><span>Stay somewhere that stays with you.</span><a href="#manage" data-tab-link="manage">Have a place to share? <strong>List with Gather →</strong></a></footer>
         </section>
 
         <section class="view secondary-view place-view" id="place-view" aria-labelledby="place-title" hidden>
@@ -135,19 +181,96 @@
         </section>
 
         <section class="view secondary-view" id="bookings-view" aria-labelledby="bookings-title" hidden>
-          <div class="page-intro"><p class="eyebrow">YOUR GATHER ACCOUNT</p><h1 id="bookings-title">Trips, kept <em>together.</em></h1><p>See your requests, review the details, and keep your plans close at hand.</p></div>
+          <div class="page-intro"><p class="eyebrow">YOUR GATHER ACCOUNT</p><h1 id="bookings-title">Trips, kept <em>together.</em></h1></div>
+          <form class="booking-reference-form" id="booking-reference-form">
+            <label for="booking-reference-input">Find a booking by Reference ID <span>(PH-YYYY-XXXX)</span></label>
+            <div><input id="booking-reference-input" name="reference" type="search" maxlength="24" placeholder="PH-2026-AB12" autocomplete="off" aria-describedby="booking-reference-hint booking-reference-error"><button class="button button-outline" type="submit">Find booking</button><button class="text-button" type="button" id="clear-booking-reference">Clear</button></div>
+            <small id="booking-reference-hint">Find a trip by its PH reference.</small>
+            <p class="form-error hidden" id="booking-reference-error" role="status"></p>
+          </form>
+          <div class="booking-tabs" role="tablist" aria-label="Filter your trips">
+            <button type="button" class="selected" data-booking-filter="upcoming" role="tab" aria-selected="true">Upcoming</button>
+            <button type="button" data-booking-filter="completed" role="tab" aria-selected="false">Completed</button>
+            <button type="button" data-booking-filter="cancelled" role="tab" aria-selected="false">Cancelled</button>
+            <button type="button" data-booking-filter="wishlist" role="tab" aria-selected="false">Saved stays</button>
+          </div>
           <div class="booking-list" id="booking-list"></div>
+          <div class="wishlist-grid" id="wishlist-grid" hidden></div>
           <div class="empty-state" id="empty-bookings"><span class="empty-icon" aria-hidden="true">✳</span><h3>You haven’t gone anywhere yet</h3><p>There’s a good little place out there with your name on it.</p><button type="button" class="button button-dark" data-tab-link="search">Find a stay <span aria-hidden="true">→</span></button></div>
+        </section>
+
+        <section class="view secondary-view voucher-view" id="voucher-view" aria-labelledby="voucher-title" hidden>
+          <div id="voucher-content"></div>
         </section>
 
         <section class="view secondary-view" id="manage-view" aria-labelledby="manage-title" hidden>
           <div class="page-intro manage-intro"><div><p class="eyebrow" id="manage-eyebrow">FOR PEOPLE WHO HAVE A PLACE TO SHARE</p><h1 id="manage-title">A place to host, <em>a story to share.</em></h1><p id="manage-intro-copy">Manage your listing, availability, and booking requests in one place.</p></div><button type="button" class="button button-dark" id="add-offering-button"><span aria-hidden="true">＋</span> <span id="manage-add-label">Add your place</span></button></div>
-          <div class="manage-layout"><div class="manage-panel"><div class="panel-heading"><div><p class="eyebrow" id="manage-panel-label">YOUR LITTLE CORNER OF GATHER</p><h2 id="manage-panel-title">Places you host</h2></div><span class="soft-badge" id="offering-count">0 places</span></div><div id="manage-offerings"></div></div><aside class="manage-note" id="manage-note"><span class="note-icon" aria-hidden="true">✳</span><h3>Good hosting starts before they arrive.</h3><p>Share what makes your place special, set the nights you welcome guests, and we’ll keep the calendar tidy.</p><span class="note-foot">GOOD PLACES FIND THEIR PEOPLE.</span></aside></div>
-          <section class="host-reservations"><div class="section-heading"><div><p class="eyebrow" id="host-reservations-kicker">GUEST INTEREST IN YOUR PLACES</p><h2 id="host-reservations-title">Booking <em>requests.</em></h2></div></div><p class="host-request-note" id="host-request-note">Requests are not sent to guests or confirmed in Gather. Contact them directly to verify dates, rates, and terms.</p><div class="booking-list" id="host-booking-list"></div><div class="host-empty" id="host-booking-empty">New booking requests for your places will show up here.</div></section>
+          <div class="admin-kpi-grid" id="admin-kpi-strip" hidden>
+            <article><span>Active properties</span><strong id="admin-kpi-properties">0</strong></article>
+            <article><span>Total bookings</span><strong id="admin-kpi-bookings">0</strong></article>
+            <article><span>Confirmed revenue</span><strong id="admin-kpi-revenue">₱0</strong></article>
+            <article><span>Pending requests</span><strong id="admin-kpi-pending">0</strong></article>
+          </div>
+          <nav class="booking-tabs admin-primary-tabs" id="admin-primary-tabs" role="tablist" aria-label="Admin sections" hidden>
+            <button type="button" class="selected" id="admin-booking-tab" data-admin-tab="bookings" role="tab" aria-controls="admin-bookings-panel" aria-selected="true">Booking management <span class="admin-tab-count" id="admin-tab-booking-count">0</span></button>
+            <button type="button" id="admin-property-tab" data-admin-tab="properties" role="tab" aria-controls="admin-properties-panel" aria-selected="false">Property listing <span class="admin-tab-count" id="admin-tab-property-count">0</span></button>
+          </nav>
+          <section class="host-properties-panel" id="admin-properties-panel" aria-labelledby="manage-panel-title">
+            <div class="section-heading"><div><p class="eyebrow" id="manage-panel-label">GATHER PROPERTY INVENTORY</p><h2 id="manage-panel-title">All listings</h2></div><div class="properties-panel-actions"><span class="soft-badge" id="offering-count">0 properties</span><button type="button" class="button button-outline" id="add-offering-inline">＋ Add listing</button><button type="button" class="button button-primary" id="add-hotel-property">＋ Add property</button></div></div>
+            <div class="admin-listing-tools" id="admin-property-tools" hidden>
+              <label>Search listings<input id="admin-property-search" type="search" placeholder="Property name or location"></label>
+              <label>Stay type<select id="admin-property-type"><option value="all">All stay types</option><option value="Hotels">Hotels</option><option value="Beach Resorts">Beach Resorts</option><option value="Staycation Condos">Staycation Condos</option><option value="Villas &amp; Cabins">Villas &amp; Cabins</option><option value="Heritage &amp; Boutique">Heritage &amp; Boutique</option></select></label>
+              <span class="admin-property-count" id="admin-property-count" aria-live="polite">0 listings</span>
+            </div>
+            <nav class="admin-property-pagination" id="admin-property-pagination" aria-label="Listing pages" hidden>
+              <button type="button" class="button button-outline" id="admin-property-previous" data-admin-property-page="previous">Previous</button>
+              <span id="admin-property-page-label">Page 1 of 1</span>
+              <button type="button" class="button button-outline" id="admin-property-next" data-admin-property-page="next">Next</button>
+            </nav>
+            <div class="properties-table-wrap" id="manage-offerings"></div>
+          </section>
+          <section class="host-reservations" id="admin-bookings-panel" aria-labelledby="host-reservations-title"><div class="section-heading"><div><p class="eyebrow" id="host-reservations-kicker">GUEST INTEREST IN YOUR PLACES</p><h2 id="host-reservations-title">Booking <em>requests.</em></h2></div></div><p class="host-request-note" id="host-request-note">Review requests and confirm final terms directly with guests.</p><div class="booking-admin-tools" id="admin-booking-tools" hidden><div class="booking-tabs" id="admin-booking-filters" role="tablist" aria-label="Filter bookings"><button type="button" class="selected" data-admin-booking-filter="all" role="tab" aria-selected="true">All</button><button type="button" data-admin-booking-filter="pending" role="tab" aria-selected="false">Pending</button><button type="button" data-admin-booking-filter="confirmed" role="tab" aria-selected="false">Confirmed</button><button type="button" data-admin-booking-filter="cancelled" role="tab" aria-selected="false">Cancelled</button></div><label class="booking-admin-search">Search guest name, email or reference<input id="admin-booking-search" type="search" placeholder="Guest name, email or reference"></label></div><div class="booking-list" id="host-booking-list"></div><div class="host-empty" id="host-booking-empty">New booking requests for your places will show up here.</div></section>
         </section>
 
       </main>
+      <footer class="site-footer">
+        <div class="site-footer-inner">
+          <div class="site-footer-brand">
+            <a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a>
+            <p>Stay somewhere that stays with you.</p>
+          </div>
+          <nav class="site-footer-column" aria-label="About Gather">
+            <h2>About</h2>
+            <a href="#home" data-tab-link="home">About Gather</a>
+            <details class="footer-disclosure"><summary>How it works</summary><p>Browse stays, choose your dates, and send a request. Your host confirms the details directly.</p></details>
+            <a href="#manage" data-tab-link="manage">List with Gather <span aria-hidden="true">→</span></a>
+          </nav>
+          <section class="site-footer-column" aria-labelledby="footer-support-title">
+            <h2 id="footer-support-title">Support &amp; Policies</h2>
+            <details class="footer-disclosure" id="booking-policies">
+              <summary>Booking Policy</summary>
+              <p>Requests stay pending until the listing host accepts or declines. Confirmed dates are then marked unavailable in Gather. Verify final property terms directly.</p>
+              <p>Cancellations are managed from My trips. Listings, rates, ratings, and availability may be inaccurate or out of date.</p>
+            </details>
+            <details class="footer-disclosure">
+              <summary>Payment Options · GCash, Maya &amp; Card</summary>
+              <p>Wallet and card options are test flows only. No charges, transfers, or refunds are processed.</p>
+            </details>
+            <details class="footer-disclosure">
+              <summary>Support &amp; Help</summary>
+              <p>For property questions, use the property's official contact channel. For site assistance, contact the Gather site administrator.</p>
+            </details>
+          </section>
+        </div>
+      </footer>
     </div>
+    <datalist id="destination-suggestions">
+      <option value="Metro Manila"></option><option value="Boracay"></option><option value="El Nido"></option>
+      <option value="Coron"></option><option value="Cebu"></option><option value="Bohol"></option>
+      <option value="Siargao"></option><option value="Baguio"></option><option value="Tagaytay"></option>
+      <option value="La Union"></option><option value="Quezon Province"></option><option value="Lucena"></option>
+      <option value="Sariaya"></option><option value="Pagbilao"></option>
+    </datalist>
 
     <aside class="floating-chat-widget" id="floating-chat-widget" aria-label="Gather trip assistant">
       <section class="trip-chat floating-chat-panel" id="trip-chat-panel" role="dialog" aria-modal="false" aria-labelledby="trip-chat-title" hidden>
@@ -185,27 +308,45 @@
         <p class="welcome-intro" id="welcome-disclaimer">Browse freely. We’ll ask you to sign in only when you’re ready to request a stay or manage an account.</p>
         <div class="site-disclosure">
           <strong>Booking information</strong>
-          <ul>
-            <li>Listings, rates, ratings, and availability are provided for discovery and may not reflect current property information.</li>
-            <li>A booking request is not a confirmed reservation. It is saved in Gather, not sent to the property; contact the property directly to confirm availability and terms.</li>
-            <li>Gather is not affiliated with listed properties unless a listing says otherwise. Photos may represent the destination, not the exact property.</li>
-            <li>Do not submit payment details. Any payment or final terms must be confirmed directly with the property.</li>
-          </ul>
+          <div class="welcome-checklist" aria-label="Booking guidelines">
+            <label class="welcome-check-row">
+              <input type="checkbox" name="welcome-check-rates" class="welcome-check-input">
+              <span class="welcome-check-box" aria-hidden="true"></span>
+              <span class="welcome-check-copy"><strong>Verified Rates &amp; Availability</strong><span>Listed rates in Philippine Pesos (₱) and room availability update in real time; confirm final check-in details directly with your host.</span></span>
+            </label>
+            <label class="welcome-check-row">
+              <input type="checkbox" name="welcome-check-reservations" class="welcome-check-input">
+              <span class="welcome-check-box" aria-hidden="true"></span>
+              <span class="welcome-check-copy"><strong>Direct Property Reservations</strong><span>Gather connects travelers directly with partner hotels, resorts, and staycations across the Philippines.</span></span>
+            </label>
+            <label class="welcome-check-row">
+              <input type="checkbox" name="welcome-check-checkout" class="welcome-check-input">
+              <span class="welcome-check-box" aria-hidden="true"></span>
+              <span class="welcome-check-copy"><strong>Safe Test &amp; Pay-at-Property Checkout</strong><span>Explore and reserve stays safely—choose Pay at Property or test e-wallet/card checkout without real charges.</span></span>
+            </label>
+          </div>
         </div>
-        <button class="button button-dark welcome-primary" id="welcome-dismiss" type="button">I understand, explore stays <span aria-hidden="true">→</span></button>
+        <label class="welcome-acknowledge">
+          <input type="checkbox" id="welcome-acknowledge-all" class="welcome-check-input">
+          <span class="welcome-check-box" aria-hidden="true"></span>
+          <span>I acknowledge these booking guidelines</span>
+        </label>
+        <button class="button button-dark welcome-primary" id="welcome-dismiss" type="button" disabled>I understand, explore stays <span aria-hidden="true">→</span></button>
       </section>
     </div>
-    <div class="modal-backdrop hidden" id="booking-modal" aria-hidden="true"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button type="button" class="modal-close" data-close-modal aria-label="Close dialog">×</button><div id="modal-content"></div></section></div>
+    <div class="modal-backdrop hidden" id="booking-modal" aria-hidden="true"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button type="button" class="modal-close" data-close-modal aria-label="Close dialog">×</button><div id="modal-content"></div><footer class="modal-sticky-footer" id="modal-sticky-footer" hidden></footer></section></div>
+    <div class="lightbox-backdrop hidden" id="property-lightbox" aria-hidden="true"><button type="button" class="lightbox-close" aria-label="Close photo gallery">×</button><button type="button" class="lightbox-step lightbox-prev" aria-label="Previous photo">‹</button><img id="lightbox-image" alt=""><button type="button" class="lightbox-step lightbox-next" aria-label="Next photo">›</button><p id="lightbox-caption"></p></div>
     <div class="confirmation-backdrop hidden" id="confirmation-modal" aria-hidden="true"><section class="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmation-title" aria-describedby="confirmation-message"><span class="confirmation-mark" aria-hidden="true">?</span><h2 id="confirmation-title"></h2><p id="confirmation-message"></p><div class="confirmation-actions"><button type="button" class="button button-outline" data-confirm-cancel>Go back</button><button type="button" class="button button-dark" data-confirm-accept>Confirm</button></div></section></div>
     <div class="account-dropdown hidden" id="account-dropdown"></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="booking.js?v=20261202-listing-prices-10"></script>
-    <script src="email-config.js"></script>
+    <script src="booking.js?v=20261215-core-checkout-2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+    <script src="email-config.js?v=20261214-accessibility-theme-1"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-config.js"></script>
-    <script src="supabase-data.js?v=20261202-listing-prices-10"></script>
-    <script src="app.js?v=20261202-compact-map-3"></script>
+    <script src="supabase-data.js?v=20261215-core-checkout-2"></script>
+    <script src="app.js?v=20261215-nav-filters-footer-7"></script>
     <script src="assistant-engine.js"></script>
     <script src="chat.js"></script>
   </body>
