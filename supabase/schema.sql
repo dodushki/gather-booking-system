@@ -278,7 +278,7 @@ begin
     if new.booking_reference is null then
       new.booking_reference :=
         'PH-' || to_char(coalesce(new.created_at, now()) at time zone 'Asia/Manila', 'YYYY') || '-' ||
-        upper(substr(encode(gen_random_bytes(3), 'hex'), 1, 4));
+        upper(substr(encode(extensions.gen_random_bytes(3), 'hex'), 1, 4));
     end if;
   else
     if new.checkin is distinct from old.checkin then new.check_in := new.checkin;
