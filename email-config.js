@@ -9,7 +9,7 @@ const emailBuildEnv = typeof process !== "undefined" && process.env ? process.en
 window.GATHER_EMAIL_CONFIG = Object.freeze({
   serviceId: emailBuildEnv.NEXT_PUBLIC_EMAILJS_SERVICE_ID || emailBuildEnv.VITE_EMAILJS_SERVICE_ID || "service_xqt6eza",
   templateId: emailBuildEnv.NEXT_PUBLIC_EMAILJS_TEMPLATE_ID || emailBuildEnv.VITE_EMAILJS_TEMPLATE_ID || "template_7erkc2r",
-  guestTemplateId: emailBuildEnv.NEXT_PUBLIC_EMAILJS_GUEST_TEMPLATE_ID || emailBuildEnv.VITE_EMAILJS_GUEST_TEMPLATE_ID || "",
+  guestTemplateId: emailBuildEnv.NEXT_PUBLIC_EMAILJS_GUEST_TEMPLATE_ID || emailBuildEnv.VITE_EMAILJS_GUEST_TEMPLATE_ID || "template_2oiuc08",
   cancellationTemplateId: emailBuildEnv.NEXT_PUBLIC_EMAILJS_CANCELLATION_TEMPLATE_ID || emailBuildEnv.VITE_EMAILJS_CANCELLATION_TEMPLATE_ID || "",
   publicKey: emailBuildEnv.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY || emailBuildEnv.VITE_EMAILJS_PUBLIC_KEY || "ojBi2w2qp2sK8uG5s"
 });
