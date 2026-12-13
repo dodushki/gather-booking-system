@@ -2571,6 +2571,7 @@
     });
     if (!GatherEmailNotifications.isConfigured()) {
       showToast("Your request was saved, but its email notification could not be sent.");
+      sendGuestBookingEmail(booking.id, "request_received");
     } else {
       showToast("Your request is saved in Gather. Contact the property directly to confirm it.");
       GatherEmailNotifications.sendBookingNotification(booking).then(() => {
@@ -2580,7 +2581,6 @@
         showToast("Your request was saved, but its email notification could not be sent.");
       });
     }
-    sendGuestBookingEmail(booking.id, "request_received");
   }
 
   async function sendGuestBookingEmail(bookingId, eventType) {

@@ -933,6 +933,28 @@
               window.fetch = previousFetch;
             }
           });
+          await testAsync("passes EmailJS v4 public key in the SDK options object", async function () {
+            const previousConfig = window.GATHER_EMAIL_CONFIG;
+            const previousEmailjs = window.emailjs;
+            let sendArguments = null;
+            window.GATHER_EMAIL_CONFIG = { serviceId: "service-test", templateId: "template-test", publicKey: "public-test" };
+            window.emailjs = {
+              send: async function () {
+                sendArguments = Array.from(arguments);
+              }
+            };
+            try {
+              const sent = await window.GatherEmailNotifications.sendBookingNotification({
+                checkin: "2030-01-07", checkout: "2030-01-10"
+              });
+              assert(sent, "Notification should report success");
+              assert(sendArguments[0] === "service-test" && sendArguments[1] === "template-test", "Should pass configured service and template IDs");
+              assert(sendArguments[3].publicKey === "public-test", "Should pass the public key in the SDK v4 options object");
+            } finally {
+              window.GATHER_EMAIL_CONFIG = previousConfig;
+              window.emailjs = previousEmailjs;
+            }
+          });
           await testAsync("skips notifications until EmailJS is configured", async function () {
             const previousConfig = window.GATHER_EMAIL_CONFIG;
             const previousFetch = window.fetch;

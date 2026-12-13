@@ -68,7 +68,7 @@ window.GATHER_EMAIL_CONFIG = Object.freeze({
     const config = window.GATHER_EMAIL_CONFIG || {};
     if (!isTemplateConfigured(templateId)) return false;
     if (window.emailjs && typeof window.emailjs.send === "function") {
-      await window.emailjs.send(config.serviceId, templateId, templateParams, config.publicKey);
+      await window.emailjs.send(config.serviceId, templateId, templateParams, { publicKey: config.publicKey });
       return true;
     }
     const response = await window.fetch(endpoint, {
