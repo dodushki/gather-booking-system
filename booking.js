@@ -159,6 +159,9 @@
   function validateGuestName(value) {
     const name = String(value || "").trim();
     if (name.length < 2 || name.length > 80) throw new Error("Enter a name between 2 and 80 characters.");
+    if (!/^\p{L}[\p{L}\p{M}]*(?:[ .'\u2019-][\p{L}\p{M}]+)*\.?$/u.test(name)) {
+      throw new Error("Enter your real name using letters only; numbers are not allowed.");
+    }
     return name;
   }
 
@@ -219,5 +222,50 @@
     return booking;
   }
 
-  return { STORAGE_KEY, DAY_NAMES, DEFAULT_OFFERINGS, PREVIOUS_DEFAULT_IMAGES, PREVIOUS_DEFAULT_PRICES, createInitialState, withDefaultOfferings, parseDate, toDateString, addDays, getNights, getSearchGuestCount, validateGuestName, isAvailable, createBooking };
+  const HOTEL_PROMOS = Object.freeze({ PINAS10: "percent", STAYCATION500: "fixed" });
+
+  function calculateHotelPrice({ nightlyRate, nights, rooms, includeVat, promoCode, minimumRate }) {
+    const rate = Number(nightlyRate);
+    const nightCount = Number(nights);
+    const roomCount = Number(rooms || 1);
+    const minRate = Number.isInteger(minimumRate) ? minimumRate : 500;
+    if (!Number.isInteger(rate) || rate < minRate || rate > 2000000) throw new Error("Choose a valid room rate.");
+    if (!Number.isInteger(nightCount) || nightCount < 1 || nightCount > 365) throw new Error("Choose between 1 and 365 nights.");
+    if (!Number.isInteger(roomCount) || roomCount < 1 || roomCount > 20) throw new Error("Choose between 1 and 20 rooms.");
+    const base = rate * nightCount * roomCount;
+    const normalizedPromo = String(promoCode || "").trim().toUpperCase();
+    if (normalizedPromo && !Object.prototype.hasOwnProperty.call(HOTEL_PROMOS, normalizedPromo)) {
+      throw new Error("That promo code is not valid.");
+    }
+    const vat = includeVat ? Math.round(base * 0.12) : 0;
+    const discount = normalizedPromo === "PINAS10"
+      ? Math.round(base * 0.1)
+      : normalizedPromo === "STAYCATION500" ? Math.min(base, 500) : 0;
+    return {
+      base,
+      vat,
+      discount,
+      total: Math.max(0, base + vat - discount),
+      promoCode: normalizedPromo
+    };
+  }
+
+  function validatePhilippineMobile(value) {
+    const phone = String(value || "").trim();
+    if (!/^\+639\d{9}$/.test(phone)) throw new Error("Enter a Philippine mobile number in +63 9XX XXX XXXX format.");
+    return phone;
+  }
+
+  function formatPHP(value) {
+    return new Intl.NumberFormat("en-PH", {
+      style: "currency", currency: "PHP", maximumFractionDigits: 0
+    }).format(Number(value) || 0);
+  }
+
+  return {
+    STORAGE_KEY, DAY_NAMES, DEFAULT_OFFERINGS, PREVIOUS_DEFAULT_IMAGES, PREVIOUS_DEFAULT_PRICES,
+    HOTEL_PROMOS, createInitialState, withDefaultOfferings, parseDate, toDateString, addDays,
+    getNights, getSearchGuestCount, validateGuestName, isAvailable, createBooking,
+    calculateHotelPrice, validatePhilippineMobile, formatPHP
+  };
 });

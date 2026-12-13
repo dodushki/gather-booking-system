@@ -1,5 +1,26 @@
 (function () {
   "use strict";
+  const themeStorageKey = "gather-theme";
+  let savedThemePreference = null;
+  try {
+    const storedTheme = window.localStorage.getItem(themeStorageKey);
+    if (storedTheme === "light" || storedTheme === "dark") savedThemePreference = storedTheme;
+  } catch (error) {
+    console.warn("Could not read the saved Gather theme preference.", error);
+  }
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    const toggle = document.getElementById("theme-toggle");
+    const nextTheme = theme === "dark" ? "light" : "dark";
+    if (toggle) {
+      toggle.setAttribute("aria-label", `Switch to ${nextTheme} mode`);
+      toggle.setAttribute("title", `Switch to ${nextTheme} mode`);
+      toggle.setAttribute("aria-pressed", String(theme === "dark"));
+    }
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.content = theme === "dark" ? "#0f172a" : "#f5f1e7";
+  }
+  applyTheme(savedThemePreference || "dark");
   const Booking = window.GatherBooking;
   const GatherData = window.GatherSupabase;
   const state = Booking.createInitialState();
@@ -7,6 +28,8 @@
   let scrollBackgroundFrame = null;
   let currentUser = null;
   let sharedServiceError = null;
+  let bookingUpdatesChannel = null;
+  let bookingUpdatesIdentity = null;
   const $ = (selector, scope) => (scope || document).querySelector(selector);
   const $$ = (selector, scope) => Array.from((scope || document).querySelectorAll(selector));
   function updateScrollBackground() {
@@ -26,6 +49,27 @@
   let activeTab = "home";
   let selectedOfferingId = null;
   let selectedCategory = "All stays";
+  let savedOnly = false;
+  let selectedRegion = "";
+  const selectedAmenities = new Set();
+  const selectedPaymentMethods = new Set();
+  const propertyAvailability = new Map();
+  let hotelSchemaAvailable = false;
+  let availabilitySearchKey = "";
+  let availabilityRequestId = 0;
+  let availabilityErrorSearchKey = "";
+  let bookingFilter = "upcoming";
+  let bookingReferenceSearch = "";
+  let adminBookingFilter = "all";
+  let adminBookingSearch = "";
+  let adminPropertySearch = "";
+  let adminPropertyType = "all";
+  let adminPropertyPage = 1;
+  let adminActiveTab = "bookings";
+  let voucherBookingId = null;
+  let lightboxImages = [];
+  let lightboxIndex = 0;
+  let selectedHotelRoomId = null;
   let searchTerm = "";
   let sortMode = "recommended";
   let resultsViewMode = "list";
@@ -38,8 +82,8 @@
   let searchRooms = 1;
   let searchGuests = 2;
   const initialSearchParams = new URLSearchParams(window.location.search);
-  const initialCheckin = initialSearchParams.get("checkin");
-  const initialCheckout = initialSearchParams.get("checkout");
+  const initialCheckin = initialSearchParams.get("checkIn") || initialSearchParams.get("checkin");
+  const initialCheckout = initialSearchParams.get("checkOut") || initialSearchParams.get("checkout");
   const initialGuests = Number(initialSearchParams.get("guests"));
   if (initialCheckin && Booking.parseDate(initialCheckin) && initialCheckin >= minDate) {
     searchCheckin = initialCheckin;
@@ -59,19 +103,32 @@
   }
   if (Number.isInteger(initialRooms) && initialRooms >= 1 && initialRooms <= 8) searchRooms = initialRooms;
   searchGuests = searchAdults + searchChildren;
-  searchTerm = (initialSearchParams.get("destination") || "").trim().slice(0, 100);
+  searchTerm = (initialSearchParams.get("destination") || initialSearchParams.get("city") || "").trim().slice(0, 100);
+  const recentlyViewedStorageKey = "gather-recently-viewed-properties";
+  let recentlyViewedIds = [];
+  try {
+    const storedRecentlyViewed = JSON.parse(window.localStorage.getItem(recentlyViewedStorageKey) || "[]");
+    if (Array.isArray(storedRecentlyViewed)) {
+      recentlyViewedIds = storedRecentlyViewed.filter((id) => typeof id === "string").slice(0, 4);
+    }
+  } catch (error) {
+    console.warn("Could not read recently viewed Gather stays.", error);
+  }
   const initialCalendarDate = Booking.parseDate(searchCheckin);
   let calendarMonth = new Date(initialCalendarDate.getFullYear(), initialCalendarDate.getMonth(), 1);
   let draftCheckin = "";
   let draftCheckout = "";
   let selectingCheckout = false;
   let activeOfferingId = null;
+  let pendingHotelRoomId = null;
   let editingOfferingId = null;
   let authIntent = null;
+  let hostActivationPending = false;
   let pendingConfirmation = null;
   let confirmationPreviousFocus = null;
   let toastTimer;
   let stayMap = null;
+  let propertyDetailMap = null;
   let propertyPickerMap = null;
   let propertyPickerMarker = null;
   let listingImagePreviewUrl = null;
@@ -79,24 +136,51 @@
   let mapPopupCloseTimer = null;
   let scrollRevealObserver = null;
   let mappedMapOfferings = [];
+  let mapFocusSearchKey = null;
   const stayMarkers = new Map();
   const philippinesBounds = [[4, 115], [22, 128]];
+  const mapDestinationCenters = [
+    { terms: ["boracay", "malay"], center: [11.9674, 121.9248] },
+    { terms: ["el nido"], center: [11.1949, 119.4076] },
+    { terms: ["coron"], center: [11.9986, 120.2043] },
+    { terms: ["cebu"], center: [10.3157, 123.8854] },
+    { terms: ["bohol", "panglao"], center: [9.5908, 123.7524] },
+    { terms: ["siargao", "general luna"], center: [9.7842, 126.1570] },
+    { terms: ["baguio"], center: [16.4023, 120.5960] },
+    { terms: ["tagaytay"], center: [14.1153, 120.9621] },
+    { terms: ["la union", "san juan"], center: [16.6683, 120.3378] },
+    { terms: ["lucena", "quezon"], center: [13.9411, 121.6234] },
+    { terms: ["manila", "metro manila", "makati", "taguig"], center: [14.5995, 120.9842] }
+  ];
   const elements = {
     appShell: $("#app-shell"), welcomeGate: $("#welcome-gate"),
     grid: $("#offering-grid"), categories: $("#category-filters"),
     bookingList: $("#booking-list"), manageOfferings: $("#manage-offerings"),
     modal: $("#booking-modal"), modalContent: $("#modal-content"), toast: $("#toast")
   };
-  if (window.sessionStorage.getItem("gather-booking-disclaimer-accepted") === "true") {
+  let welcomeAcknowledged = false;
+  try {
+    welcomeAcknowledged = window.localStorage.getItem("gather_welcome_acknowledged") === "true";
+  } catch (_) {}
+  if (welcomeAcknowledged || window.sessionStorage.getItem("gather-booking-disclaimer-accepted") === "true") {
     elements.welcomeGate.classList.add("hidden");
   }
-  const searchForms = $$(".stay-search-form");
 
+  function syncWelcomeChecklist() {
+    const rows = $$(".welcome-check-row .welcome-check-input");
+    const master = $("#welcome-acknowledge-all");
+    const button = $("#welcome-dismiss");
+    const checkedCount = rows.filter((input) => input.checked).length;
+    master.checked = checkedCount === rows.length;
+    master.indeterminate = checkedCount > 0 && checkedCount < rows.length;
+    master.setAttribute("aria-checked", master.checked ? "true" : "mixed");
+    button.disabled = checkedCount !== rows.length;
+  }
   function occupancyMarkup(prefix) {
     return `<span class="field-label">OCCUPANCY</span>
       <button class="occupancy-trigger" type="button" data-occupancy-toggle="${prefix}" aria-expanded="false" aria-controls="occupancy-popover-${prefix}">
         <svg class="occupancy-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"></circle><path d="M5 21v-2a7 7 0 0 1 14 0v2"></path></svg>
-        <span class="occupancy-summary" data-occupancy-summary></span><span class="occupancy-chevron" aria-hidden="true">⌄</span>
+        <span class="occupancy-summary" data-occupancy-summary></span><span class="occupancy-chevron" aria-hidden="true">▾</span>
       </button>
       <div class="occupancy-popover" id="occupancy-popover-${prefix}" role="group" aria-label="Choose adults, children, and rooms" hidden>
         ${[["adults", "Adults", "At least one adult"], ["children", "Children", "Ages 0–17"], ["rooms", "Rooms", ""]].map(([key, label, hint]) => `
@@ -120,9 +204,20 @@
     return `<span class="field-label">DATES</span>
       <button class="date-range-trigger" type="button" data-date-toggle="${prefix}" aria-expanded="false" aria-controls="date-picker-${prefix}">
         <svg class="date-range-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M16 3v4M8 3v4M3 10h18"></path></svg>
-        <span class="date-range-summary" data-date-summary></span><span class="date-range-chevron" aria-hidden="true">⌄</span>
+        <span class="date-range-summary" data-date-summary></span><span class="date-range-chevron" aria-hidden="true">▾</span>
       </button>
       <div class="date-picker-popover" id="date-picker-${prefix}" role="dialog" aria-modal="false" aria-label="Select check-in and check-out dates" hidden></div>`;
+  }
+
+  function stickySearchMarkup() {
+    return `<section class="search-panel search-page-panel detail-search-panel" aria-label="Update your stay search">
+      <form class="search-grid stay-search-form">
+        <label class="search-field destination-field"><span class="field-label">DESTINATION</span><span class="field-icon" aria-hidden="true">⌕</span><input name="destination" data-search-field="destination" type="search" list="destination-suggestions" maxlength="100" placeholder="Where would you like to go?" autocomplete="off" aria-label="Destination"></label>
+        <div class="search-field date-range-field" data-date-range-control="details"></div>
+        <div class="search-field guest-field occupancy-field" data-occupancy-control="details"></div>
+        <button class="search-submit" type="submit"><span aria-hidden="true">⌕</span> Update search</button>
+      </form>
+    </section>`;
   }
 
   function renderSearchControls(scope) {
@@ -210,15 +305,12 @@
     }
     if (commit) {
       syncSearchForms();
+      replaceSearchParams();
       if (activeTab === "place") {
-        const message = $("#place-availability-message");
-        const requestButton = $("#place-request-booking");
-        if (message) {
-          message.textContent = "Check your updated dates to see whether this stay is available.";
-          message.classList.remove("is-available", "is-unavailable");
-        }
-        if (requestButton) requestButton.disabled = true;
+        const offering = state.offerings.find((item) => item.id === selectedOfferingId);
+        if (offering) updatePlaceAvailability(offering, searchCheckin, searchCheckout, searchGuests);
       }
+      if (activeTab === "search") renderOfferings();
     }
   }
 
@@ -262,24 +354,53 @@
     if (!message || !requestButton) return;
     const available = Booking.isAvailable(offering, checkin, checkout,
       state.bookings.concat(state.unavailableDates), guests);
+    const nights = Booking.getNights(checkin, checkout);
     message.textContent = available
-      ? "These dates appear available. Confirm final availability and terms directly with the property."
-      : "This stay may not be available for these dates or guest count. Try different dates or choose another place.";
+      ? `✓ Available for ${nights} ${nights === 1 ? "night" : "nights"}`
+      : "✕ Unavailable for selected dates";
     message.classList.toggle("is-available", available);
     message.classList.toggle("is-unavailable", !available);
+    const nightlySummary = $("#place-price-nights");
+    const totalSummary = $("#place-price-total");
+    if (nightlySummary) nightlySummary.textContent = `${money(offering.price)} × ${nights} ${nights === 1 ? "night" : "nights"}`;
+    if (totalSummary) totalSummary.textContent = `Total: ${money(Number(offering.price) * nights)}`;
     requestButton.disabled = !available;
   }
 
   renderSearchControls(document);
 
   function syncSearchForms() {
-    searchForms.forEach((form) => {
+    $$(".stay-search-form").forEach((form) => {
       $('[data-search-field="destination"]', form).value = searchTerm;
     });
     syncOccupancyControls();
     syncDateRangeControls();
   }
   syncSearchForms();
+
+  function writeSearchParams(url) {
+    url.searchParams.set("destination", searchTerm);
+    url.searchParams.set("checkIn", searchCheckin);
+    url.searchParams.set("checkOut", searchCheckout);
+    url.searchParams.set("guests", String(searchGuests));
+    url.searchParams.set("adults", String(searchAdults));
+    url.searchParams.set("children", String(searchChildren));
+    url.searchParams.set("rooms", String(searchRooms));
+    url.searchParams.delete("city");
+    url.searchParams.delete("checkin");
+    url.searchParams.delete("checkout");
+    return url;
+  }
+
+  if (["city", "checkin", "checkout"].some((key) => initialSearchParams.has(key))) {
+    window.history.replaceState(window.history.state, "", writeSearchParams(new URL(window.location.href)));
+  }
+
+  function replaceSearchParams() {
+    if (activeTab !== "search" && activeTab !== "place") return;
+    const url = writeSearchParams(new URL(window.location.href));
+    window.history.replaceState(window.history.state, "", url);
+  }
 
   async function refreshSharedData() {
     const shared = await GatherData.loadData(currentUser);
@@ -288,8 +409,49 @@
     state.bookings.splice(0, state.bookings.length, ...shared.bookings);
     state.favorites.splice(0, state.favorites.length, ...shared.favorites);
     state.unavailableDates.splice(0, state.unavailableDates.length, ...shared.unavailableDates);
+    hotelSchemaAvailable = Boolean(shared.hotelSchemaAvailable);
+    availabilitySearchKey = "";
+    propertyAvailability.clear();
     renderAccountButton();
     renderAll();
+  }
+
+  function watchBookingUpdates() {
+    const identity = currentUser && ["guest", "host", "admin"].includes(currentUser.role)
+      ? `${currentUser.id}:${currentUser.role}`
+      : null;
+    if (identity && identity === bookingUpdatesIdentity && bookingUpdatesChannel) return;
+    if (bookingUpdatesChannel) {
+      GatherData.client.removeChannel(bookingUpdatesChannel);
+      bookingUpdatesChannel = null;
+      bookingUpdatesIdentity = null;
+    }
+    if (!identity) return;
+    bookingUpdatesChannel = GatherData.onBookingUpdates(currentUser.id, currentUser.role, (updatedBooking, eventType) => {
+      const index = state.bookings.findIndex((booking) => booking.id === updatedBooking.id);
+      const previousStatus = index >= 0 ? state.bookings[index].status : null;
+      if (index < 0) {
+        state.bookings.push(updatedBooking);
+      } else {
+        state.bookings[index] = updatedBooking;
+      }
+      if (updatedBooking.propertyId) {
+        availabilitySearchKey = "";
+        propertyAvailability.clear();
+      }
+      renderAll();
+      if (eventType === "INSERT" && currentUser.role !== "guest") {
+        showToast("A new booking request arrived for your listing.");
+      } else if (index >= 0 && currentUser.role === "guest") {
+        const statusMessage = {
+          confirmed: "Your stay request was accepted by the host.",
+          rejected: "Your stay request was declined by the host.",
+          cancelled: "Your stay request was cancelled."
+        }[updatedBooking.status];
+        if (previousStatus !== updatedBooking.status && statusMessage) showToast(statusMessage);
+      }
+    });
+    bookingUpdatesIdentity = identity;
   }
 
   function escapeHtml(value) {
@@ -300,6 +462,21 @@
 
   function money(value) {
     return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 0 }).format(Number(value) || 0);
+  }
+
+  function bookingReference(booking) {
+    const savedReference = String(booking.reference || "");
+    if (/^PH-\d{4}-[A-Z0-9]{4}$/i.test(savedReference)) return savedReference.toUpperCase();
+    const referenceYear = String(booking.createdAt || booking.checkin || today).slice(0, 4);
+    const suffix = String(booking.id || "").replace(/[^a-z0-9]/gi, "").slice(-4).toUpperCase().padStart(4, "0");
+    return `PH-${referenceYear}-${suffix}`;
+  }
+
+  function displayTime(value, fallback) {
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value || ""));
+    if (!match) return fallback;
+    const date = new Date(Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])));
+    return new Intl.DateTimeFormat("en-PH", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(date);
   }
 
   function prettyDate(dateString, options) {
@@ -355,12 +532,50 @@
     toastTimer = window.setTimeout(() => elements.toast.classList.remove("visible"), 3000);
   }
 
+  function copyTextFallback(value) {
+    const field = document.createElement("textarea");
+    field.value = value;
+    field.setAttribute("readonly", "");
+    field.style.position = "fixed";
+    field.style.opacity = "0";
+    document.body.append(field);
+    try {
+      field.select();
+      return document.execCommand("copy");
+    } finally {
+      field.remove();
+    }
+  }
+
+  async function copyPromoCode(value) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(value);
+        return true;
+      } catch (error) {
+        if (copyTextFallback(value)) return true;
+        throw error;
+      }
+    }
+    return copyTextFallback(value);
+  }
+
+  function selectPromoText(button) {
+    const code = button.parentElement.querySelector("code");
+    if (!code) return;
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
   function showWelcomeGate() {
     elements.welcomeGate.classList.remove("hidden");
     document.body.classList.add("welcome-gate-open");
     window.requestAnimationFrame(() => {
       if (elements.welcomeGate.classList.contains("hidden")) return;
-      $("#welcome-dismiss").focus();
+      $("#welcome-acknowledge-all").focus();
     });
   }
 
@@ -369,6 +584,11 @@
   }
 
   function dismissWelcomeGate() {
+    if (!$("#welcome-dismiss").disabled) {
+      try {
+        window.localStorage.setItem("gather_welcome_acknowledged", "true");
+      } catch (_) {}
+    }
     elements.welcomeGate.classList.add("hidden");
     document.body.classList.remove("welcome-gate-open");
     window.sessionStorage.setItem("gather-booking-disclaimer-accepted", "true");
@@ -414,25 +634,25 @@
       openAuthModal("signin", "guest", { type: "bookings" });
       return;
     }
-    if (tab === "manage" && (!currentUser || !["host", "admin"].includes(currentUser.role))) {
-      openAuthModal(currentUser ? "signup" : "signup", "host", { type: "manage" });
+    if (tab === "manage" && !currentUser) {
+      openAuthModal("signup", "host", { type: "manage" });
+      return;
+    }
+    if (tab === "manage" && currentUser.role === "guest") {
+      activateHostAccount();
       return;
     }
     activeTab = tab;
+    document.body.classList.toggle("stays-view-active", tab === "search");
+    document.body.classList.toggle("discover-view-active", tab === "home");
+    if (tab === "place") recordRecentlyViewed(selectedOfferingId);
     document.title = tab === "place"
       ? `${state.offerings.find((offering) => offering.id === selectedOfferingId).name} — Gather`
       : "Gather — Places that feel like somewhere";
     const nextUrl = new URL(window.location.href);
-    if (tab === "search" || tab === "place") {
-      nextUrl.searchParams.set("destination", searchTerm);
-      nextUrl.searchParams.set("checkin", searchCheckin);
-      nextUrl.searchParams.set("checkout", searchCheckout);
-      nextUrl.searchParams.set("guests", String(searchGuests));
-      nextUrl.searchParams.set("adults", String(searchAdults));
-      nextUrl.searchParams.set("children", String(searchChildren));
-      nextUrl.searchParams.set("rooms", String(searchRooms));
-    }
-    nextUrl.hash = tab === "place" ? `place/${encodeURIComponent(selectedOfferingId)}` : tab;
+    if (tab === "search" || tab === "place") writeSearchParams(nextUrl);
+    nextUrl.hash = tab === "place" ? `place/${encodeURIComponent(selectedOfferingId)}`
+      : tab === "voucher" ? `voucher/${encodeURIComponent(voucherBookingId || "")}` : tab;
     if (updateLocation !== false && nextUrl.href !== window.location.href) {
       window.history.pushState(null, "", nextUrl);
     }
@@ -451,11 +671,16 @@
       syncSearchForms();
       renderCategories();
       renderOfferings();
+      $("#stay-results-column").scrollTop = 0;
       window.requestAnimationFrame(() => stayMap && stayMap.invalidateSize({ pan: false }));
     }
-    if (tab === "home") renderFeaturedOfferings();
+    if (tab === "home") {
+      renderFeaturedOfferings();
+      renderRecentlyViewed();
+    }
     if (tab === "place") renderPlaceDetails(state.offerings.find((offering) => offering.id === selectedOfferingId));
     if (tab === "bookings") renderBookings();
+    if (tab === "voucher") renderVoucher();
     if (tab === "manage") renderManager();
     $("#account-dropdown").classList.add("hidden");
     $("#account-button").setAttribute("aria-expanded", "false");
@@ -466,6 +691,27 @@
     currentUser = account;
     renderAccountButton();
     return refreshSharedData();
+  }
+
+  async function activateHostAccount() {
+    if (!currentUser || hostActivationPending) return;
+    if (currentUser.isAnonymous) {
+      showToast("Create a full Gather account before listing a place.");
+      return;
+    }
+    hostActivationPending = true;
+    try {
+      currentUser = await GatherData.enableHostAccount();
+      await startSession(currentUser);
+      navigate("manage");
+      openOfferingForm();
+      showToast("Host access enabled on your Gather account.");
+    } catch (error) {
+      console.error("Could not enable host access.", error);
+      showToast(`Could not enable host access: ${error.message}`);
+    } finally {
+      hostActivationPending = false;
+    }
   }
 
   async function endSession() {
@@ -514,12 +760,62 @@
     $(".profile-dot", button).textContent = currentUser.name.trim().charAt(0).toUpperCase();
     button.setAttribute("aria-label", `Account menu for ${currentUser.name}`);
     const roleLabel = currentUser.role === "admin" ? "GATHER ADMIN" : currentUser.role === "host" ? "GATHER HOST" : "GATHER GUEST";
-    const accountRoute = currentUser.role === "admin" || currentUser.role === "host" ? "manage" : "bookings";
-    const accountAction = currentUser.role === "admin" ? "Admin dashboard" : currentUser.role === "host" ? "Your host dashboard" : "Your trips";
+    const dashboard = currentUser.role === "admin"
+      ? `<button type="button" class="account-menu-link" data-account-action="manage">Admin dashboard <span>→</span></button>`
+      : currentUser.role === "host"
+        ? `<button type="button" class="account-menu-link" data-account-action="manage">Host dashboard <span>→</span></button>`
+        : "";
     $("#account-dropdown").innerHTML = `
       <div class="account-menu-heading"><span class="profile-dot">${escapeHtml(currentUser.name.charAt(0).toUpperCase())}</span><div><strong>${escapeHtml(currentUser.name)}</strong><small>${currentUser.isAnonymous ? "Guest session" : escapeHtml(currentUser.email)}</small><span class="account-role">${roleLabel}</span></div></div>
-      <button type="button" class="account-menu-link" data-account-action="${accountRoute}">${accountAction} <span>→</span></button>
+      <button type="button" class="account-menu-link" data-account-action="bookings">My trips <span>→</span></button>
+      <button type="button" class="account-menu-link" data-account-action="wishlist">Saved stays <span>→</span></button>
+      <button type="button" class="account-menu-link" data-account-action="profile">Profile settings <span>→</span></button>
+      ${dashboard}
       <button type="button" class="account-menu-link signout-link" data-account-action="signout">Sign out</button>`;
+  }
+
+  function openProfileSettings() {
+    if (!currentUser) {
+      openAuthModal("signin", "guest", null);
+      return;
+    }
+    const hostAccessOption = currentUser.role === "guest"
+      ? `<section class="profile-option-card"><div><strong>Host access</strong><p>List and manage a place with this same Gather account.</p></div><button class="button button-outline" id="profile-enable-host-access" type="button">Start hosting <span aria-hidden="true">→</span></button></section>`
+      : `<section class="profile-option-card"><div><strong>Host access</strong><p>${currentUser.role === "admin" ? "Administrator access is active." : "Host tools are active for this account."}</p></div></section>`;
+    elements.modal.classList.remove("auth-backdrop", "auth-modal");
+    elements.modalContent.innerHTML = `<div class="modal-heading"><span class="modal-kicker">YOUR GATHER ACCOUNT</span><h2 id="modal-title">Profile <em>settings.</em></h2><p>Keep your name and Philippine mobile number ready for checkout.</p></div>
+      <form class="offering-form" id="profile-settings-form">
+        <label>Full name<input name="fullName" value="${escapeHtml(currentUser.name || "")}" minlength="2" maxlength="80" autocomplete="name" required><small class="field-help">Use your real name; numbers aren't allowed.</small></label>
+        <label>Email address<input type="email" value="${escapeHtml(currentUser.email || "")}" readonly><small class="field-help">Used to sign in to your Gather account.</small></label>
+        <label>Mobile number<input name="phone" type="tel" value="${escapeHtml(currentUser.phone || "")}" pattern="\\+639[0-9]{9}" maxlength="13" autocomplete="tel" placeholder="+639171234567"><small class="field-help">Optional · use +639 followed by 9 digits.</small></label>
+        ${hostAccessOption}
+        <p class="form-error hidden" id="profile-settings-error" role="alert"></p>
+        <div class="confirm-row"><span class="form-hint">Only you and authorized Gather admins can view your profile.</span><button class="button button-primary" type="submit">Save profile</button></div>
+      </form>`;
+    elements.modal.classList.remove("hidden");
+    elements.modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  async function saveProfileSettings(form) {
+    const data = new FormData(form);
+    const error = $("#profile-settings-error");
+    const submit = $('button[type="submit"]', form);
+    const fullName = String(data.get("fullName") || "").trim();
+    const phone = String(data.get("phone") || "").trim();
+    error.classList.add("hidden");
+    submit.disabled = true;
+    try {
+      const validName = Booking.validateGuestName(fullName);
+      currentUser = await GatherData.updateCurrentProfile(validName, phone);
+      renderAccountButton();
+      closeModal();
+      showToast("Profile details saved.");
+    } catch (caught) {
+      error.textContent = caught.message;
+      error.classList.remove("hidden");
+      submit.disabled = false;
+    }
   }
 
   function openAuthModal(mode, role, intent) {
@@ -528,12 +824,11 @@
     $(".modal", elements.modal).classList.add("auth-modal");
     elements.modal.classList.add("auth-backdrop");
     elements.modalContent.innerHTML = `
-      <div class="auth-heading"><span class="auth-logo" aria-hidden="true">g</span><p class="modal-kicker">${role === "host" ? "GATHER HOSTS" : "GATHER GUESTS"}</p><h2 id="modal-title">${isSignup ? "Come on in." : "Welcome back."}</h2><p>${isSignup ? (role === "host" ? "Create your host account and share a place with the Philippines." : "Create an account to save your plans and book a stay.") : "Sign in to pick up right where you left off."}</p></div>
+      <div class="auth-heading"><span class="auth-logo" aria-hidden="true">g</span><p class="modal-kicker">GATHER ACCOUNT</p><h2 id="modal-title">${isSignup ? "Come on in." : "Welcome back."}</h2><p>${isSignup ? "Create one account to find stays, book, or list a place." : "Sign in to pick up right where you left off."}</p></div>
       <form class="auth-form" id="auth-form">
-        ${isSignup ? `<label>Your name<input name="name" required minlength="2" maxlength="80" autocomplete="name" placeholder="Alex Morgan"></label>` : ""}
-        <label>Email address<input name="email" type="email" required maxlength="160" autocomplete="email" placeholder="alex@example.com"></label>
+        ${isSignup ? `<label>Your name<input name="name" required minlength="2" maxlength="80" autocomplete="name" placeholder="Alex Morgan"><small class="field-help">Use your real name; numbers aren't allowed.</small></label>` : ""}
+        <label>Email address<input name="email" type="email" required maxlength="160" autocomplete="email" placeholder="alex@gmail.com"></label>
         <label>Password<input name="password" type="password" required minlength="${isSignup ? "8" : "1"}" maxlength="128" autocomplete="${isSignup ? "new-password" : "current-password"}" placeholder="${isSignup ? "At least 8 characters" : "Your password"}"></label>
-        ${isSignup ? `<label>How will you use Gather?<select name="role"><option value="guest"${role === "guest" ? " selected" : ""}>I’m looking for a place to stay</option><option value="host"${role === "host" ? " selected" : ""}>I want to list a place</option></select></label>` : ""}
         <p class="auth-error form-error hidden" id="form-error" role="alert"></p>
         <button class="button button-dark auth-submit" type="submit">${isSignup ? "Create my account" : "Sign in"} <span aria-hidden="true">→</span></button>
       </form>
@@ -553,12 +848,10 @@
     const error = $("#form-error");
     const button = $(".auth-submit");
     try {
-      if (authIntent && authIntent.type === "manage" && isSignup && formData.get("role") !== "host") {
-        throw new Error("Choose “I want to list a place” to create a host account.");
-      }
       let account;
       if (isSignup) {
-        const role = formData.get("role");
+        formData.set("name", Booking.validateGuestName(formData.get("name")));
+        const role = authIntent && authIntent.type === "manage" ? "host" : "guest";
         const confirmed = await requestConfirmation({
           title: `Create your ${role === "host" ? "host" : "guest"} account?`,
           message: `Gather will create an account for ${String(formData.get("email")).trim()}. ${role === "host" ? "Your host profile will let you publish property listings." : "Your guest profile will let you save and book stays."} You may need to confirm your email before signing in.`,
@@ -581,6 +874,9 @@
         account = result.profile;
       } else {
         account = await GatherData.signIn({ email: formData.get("email"), password: formData.get("password") });
+      }
+      if (authIntent && authIntent.type === "manage" && !isSignup && account.role === "guest") {
+        account = await GatherData.enableHostAccount();
       }
       if (authIntent && authIntent.type === "manage" && !["host", "admin"].includes(account.role)) {
         throw new Error("This part of Gather is for hosts and administrators. Create a host account or sign in with one.");
@@ -607,16 +903,76 @@
     }
   }
 
+  function recordRecentlyViewed(offeringId) {
+    if (!offeringId || !state.offerings.some((offering) => offering.id === offeringId)) return;
+    recentlyViewedIds = [offeringId, ...recentlyViewedIds.filter((id) => id !== offeringId)].slice(0, 4);
+    try {
+      window.localStorage.setItem(recentlyViewedStorageKey, JSON.stringify(recentlyViewedIds));
+    } catch (error) {
+      console.warn("Could not save recently viewed Gather stays.", error);
+    }
+  }
+
+  function renderRecentlyViewed() {
+    const section = $("#recently-viewed-section");
+    const grid = $("#recently-viewed-grid");
+    if (!section || !grid) return;
+    const recent = recentlyViewedIds.slice(0, 4)
+      .map((id) => state.offerings.find((offering) => offering.id === id))
+      .filter(Boolean);
+    section.hidden = recent.length === 0;
+    const recentIds = new Set(recent.map((offering) => offering.id));
+    const recommendations = ["luntian-city-hotel", "vigan-heritage-inn", "tagaytay-farmstay", "bgc-serviced-suite"]
+      .filter((id) => !recentIds.has(id))
+      .map((id) => state.offerings.find((offering) => offering.id === id))
+      .filter(Boolean);
+    grid.innerHTML = recent.concat(recommendations).slice(0, 4).map((offering) => renderOfferingCard(offering)).join("");
+    observeOfferingsOnScroll(grid);
+  }
+
+  function refreshPropertyAvailability() {
+    if (!hotelSchemaAvailable || !state.offerings.some((offering) => offering.property)) return;
+    const key = `${searchCheckin}|${searchCheckout}`;
+    if (key === availabilitySearchKey) return;
+    availabilitySearchKey = key;
+    availabilityRequestId += 1;
+    const requestId = availabilityRequestId;
+    propertyAvailability.clear();
+    GatherData.getPropertyAvailability(searchCheckin, searchCheckout).then((rows) => {
+      if (requestId !== availabilityRequestId) return;
+      rows.forEach((row) => propertyAvailability.set(row.propertyId, row.availableRooms));
+      if (activeTab === "search") renderOfferings();
+      if (activeTab === "home") renderRecentlyViewed();
+    }).catch((error) => {
+      if (requestId !== availabilityRequestId) return;
+      console.error("Could not load date-specific hotel inventory.", error);
+      if (availabilityErrorSearchKey !== key) {
+        availabilityErrorSearchKey = key;
+        showToast("Live room counts are unavailable. Final inventory is checked before booking.");
+      }
+    });
+  }
+
   function getFilteredOfferings() {
     const query = searchTerm.toLowerCase();
     const filtered = state.offerings.filter((offering) => {
       const matchesQuery = !query || query === "philippines" || query === "pilipinas" ||
         `${offering.name} ${offering.category} ${offering.description} ${offering.location} ${(offering.amenities || []).join(" ")}`.toLowerCase().includes(query);
-      const matchesCategory = selectedCategory === "All stays" ||
-        (selectedCategory === "Favorites" ? state.favorites.includes(offering.id) : offering.category === selectedCategory);
-      return matchesQuery && matchesCategory && Number(offering.guests) >= searchGuests && Number(offering.price) <= maxPrice &&
+      const matchesCategory = selectedCategory === "All stays" || stayTypeGroup(offering) === selectedCategory;
+      const matchesSavedOnly = !savedOnly || state.favorites.includes(offering.id);
+      const matchesRegion = !selectedRegion || (offering.property && offering.property.region === selectedRegion);
+      const amenityNames = (offering.amenities || []).map((amenity) => String(amenity).toLowerCase());
+      const matchesAmenities = Array.from(selectedAmenities).every((amenity) => amenityNames.includes(amenity.toLowerCase()));
+      const paymentMethods = offering.paymentMethods || ["gcash", "maya", "card", "pay_at_property"];
+      const matchesPayments = Array.from(selectedPaymentMethods).every((method) => paymentMethods.includes(method));
+      const availableRooms = offering.property ? propertyAvailability.get(offering.propertyId) : undefined;
+      const datesAvailable = offering.property
+        ? availableRooms === undefined || availableRooms >= searchRooms
+        : Booking.isAvailable(offering, searchCheckin, searchCheckout, state.bookings.concat(state.unavailableDates), searchGuests);
+      return Number(offering.price) > 0 && matchesQuery && matchesCategory && matchesSavedOnly && matchesRegion && matchesAmenities && matchesPayments &&
+        Number(offering.guests) >= searchGuests && Number(offering.price) <= maxPrice &&
         Number(offering.rating || 0) >= minRating &&
-        Booking.isAvailable(offering, searchCheckin, searchCheckout, state.bookings.concat(state.unavailableDates), searchGuests);
+        datesAvailable;
     });
     if (sortMode === "price") filtered.sort((a, b) => Number(a.price) - Number(b.price));
     if (sortMode === "rating") filtered.sort((a, b) => Number(b.reviews > 0) - Number(a.reviews > 0) || Number(b.rating) - Number(a.rating));
@@ -625,39 +981,97 @@
   }
 
   function renderCategories() {
-    const categories = ["All stays", ...new Set(state.offerings.map((item) => item.category))];
-    if (currentUser) categories.push("Favorites");
+    const categories = ["All stays", "Hotels", "Beach Resorts", "Staycation Condos", "Villas & Cabins", "Heritage & Boutique"];
     if (!categories.includes(selectedCategory)) selectedCategory = "All stays";
     elements.categories.innerHTML = categories.map((category) => {
       const count = category === "All stays" ? state.offerings.length
-        : category === "Favorites" ? state.favorites.length
-          : state.offerings.filter((offering) => offering.category === category).length;
-      return `<button type="button" class="category-pill${category === selectedCategory ? " selected" : ""}" data-category="${escapeHtml(category)}" aria-pressed="${category === selectedCategory}"><span>${escapeHtml(category)}</span><small>${count}</small></button>`;
+        : state.offerings.filter((offering) => stayTypeGroup(offering) === category).length;
+      const empty = count === 0;
+      return `<button type="button" class="category-pill${category === selectedCategory ? " selected" : ""}" data-category="${escapeHtml(category)}" aria-pressed="${category === selectedCategory}"${empty ? " disabled aria-disabled=\"true\"" : ""}><span>${escapeHtml(category)}</span><small>${count}</small></button>`;
     }).join("");
+    $("#saved-count").textContent = String(state.favorites.length);
+    $("#saved-only-filter").disabled = state.favorites.length === 0 && !savedOnly;
+    $("#saved-only-filter").checked = savedOnly;
+  }
+
+  function stayTypeGroup(offering) {
+    const type = String(offering.property && offering.property.type || offering.category || "").toLowerCase();
+    if (/heritage|boutique|inn/.test(type)) return "Heritage & Boutique";
+    if (/condo|apartment|staycation|serviced/.test(type)) return "Staycation Condos";
+    if (/villa|kubo|cabin|farm|nature|mountain escape|retreat/.test(type)) return "Villas & Cabins";
+    if (/beach|resort|island/.test(type)) return "Beach Resorts";
+    return "Hotels";
+  }
+
+  const defaultCardHighlights = {
+    "isla-norte": "A laid-back Siargao base near General Luna’s surf breaks and island cafés.",
+    "amihan-cabin": "A pine-shaded Baguio retreat inside the Camp John Hay grounds.",
+    "bahay-tala": "A Panglao resort within reach of Alona Beach’s waterfront.",
+    "coron-cove": "An island hideaway in Coron, surrounded by limestone scenery and sea views.",
+    "luntian-city-hotel": "A Makati city stay close to the central business district.",
+    "bgc-serviced-suite": "An urban stay in Bonifacio Global City.",
+    "vigan-heritage-inn": "A heritage-inspired stay in Vigan’s historic center.",
+    "tagaytay-farmstay": "A Tagaytay getaway overlooking the Taal landscape.",
+    "peninsula-makati": "A Makati base near Ayala Center and the city’s business district.",
+    "manila-hotel-ermita": "A heritage stay by Manila Bay and Rizal Park.",
+    "okada-manila": "A Parañaque resort stay in Entertainment City.",
+    "discovery-shores-boracay": "A Boracay beachfront escape on the island’s White Beach.",
+    "amorita-bohol": "A hillside Panglao stay beside the Alona Beach area.",
+    "bohol-beach-club": "A beachfront base on Panglao’s southern coast.",
+    "shangri-la-mactan": "A Mactan Island resort with convenient Cebu connections.",
+    "radisson-blu-cebu": "A Cebu City base near the North Reclamation Area.",
+    "seda-cebu": "A contemporary city stay in Cebu Business Park.",
+    "anya-tagaytay": "A quiet Tagaytay retreat with gardens and cool highland air.",
+    "lagen-island-el-nido": "An island stay within El Nido’s Bacuit Bay.",
+    "dusit-davao": "An urban stay in Davao City’s Lanang district.",
+    "seda-centrio-cdo": "A Cagayan de Oro city stay near the Centrio district.",
+    "richmonde-iloilo": "A city break in Iloilo Business Park.",
+    "las-casas-bataan": "A heritage-inspired retreat in Bagac, Bataan.",
+    "crimson-filinvest": "A business-friendly stay in Filinvest City, Alabang.",
+    "belmont-manila": "A Pasay City base near Newport City and the airport."
+  };
+
+  function cardHighlight(offering) {
+    const description = String(offering.description || "");
+    if (/send a request to check current room availability and terms/i.test(description)) {
+      return defaultCardHighlights[offering.id] || `A comfortable stay in ${String(offering.location || "the Philippines").split(",")[0]}.`;
+    }
+    return description || "Explore this Philippine stay at your own pace.";
   }
 
   function renderOfferingCard(offering) {
+    const property = offering.property;
+    const originalPrice = Number(offering.originalPricePhp);
+    const hasDiscount = Number.isFinite(originalPrice) && originalPrice > Number(offering.price);
+    const reviewCount = Math.max(0, Number(property ? property.reviewCount : offering.reviews) || 0);
+    const guestRating = Number(property ? property.rating : offering.rating);
+    const hasReviewScore = reviewCount > 0 && Number.isFinite(guestRating) && guestRating > 0;
+    const starRating = hasReviewScore ? guestRating : 0;
+    const bookingStatus = property && property.instantConfirmation || offering.instantConfirmation
+      ? "Instant confirmation" : "Booking by request";
+    const description = cardHighlight(offering);
+    const locationRating = hasReviewScore
+      ? `<span class="location-rating" aria-label="${starRating.toFixed(1)} out of 5 from ${reviewCount} published reviews">· <span aria-hidden="true">★</span> ${starRating.toFixed(1)}</span>`
+      : "";
+    const nights = Math.max(1, Booking.getNights(searchCheckin, searchCheckout));
+    const stayTotal = Number(offering.price) * nights * Math.max(1, searchRooms);
+    const stayTotalMarkup = activeTab === "search" ? `<span class="stay-total"> · ${money(stayTotal)} total</span>` : "";
     return `
-      <article class="offering-card">
+      <article class="offering-card" data-offering-card="${escapeHtml(offering.id)}">
         <div class="card-photo-wrap">
           <button type="button" class="photo-button" data-open-offering="${escapeHtml(offering.id)}" aria-label="View details for ${escapeHtml(offering.name)}">
             <img class="card-photo" src="${photoUrl(offering.image)}" alt="${escapeHtml(offeringPhotoAlt(offering))}" loading="lazy">
           </button>
-          <span class="card-badge">${escapeHtml(offering.badge || offering.category)}</span>
           <button type="button" class="favorite-button${state.favorites.includes(offering.id) ? " saved" : ""}" data-favorite="${escapeHtml(offering.id)}" aria-label="${state.favorites.includes(offering.id) ? "Remove" : "Save"} ${escapeHtml(offering.name)} ${state.favorites.includes(offering.id) ? "from" : "to"} favorites" aria-pressed="${state.favorites.includes(offering.id)}">${state.favorites.includes(offering.id) ? "♥" : "♡"}</button>
         </div>
         <div class="offering-open">
           <div class="offering-details">
-            <div class="offering-title-row"><div><p class="offering-location">${escapeHtml(offering.location)}</p><h3>${escapeHtml(offering.name)}</h3></div>${Number(offering.reviews) > 0 ? `<span class="rating-chip"><span aria-hidden="true">★</span> ${Number(offering.rating).toFixed(1)}</span>` : ""}</div>
-            <p class="offering-category">${escapeHtml(offering.category)}</p>
-            <p class="offering-summary">${escapeHtml(offering.description)}</p>
-            <div class="property-facts"><span>${Number(offering.guests)} guests</span><span>${Number(offering.bedrooms || 1)} bedroom${Number(offering.bedrooms) === 1 ? "" : "s"}</span><span>${Number(offering.bathrooms || 1)} bath${Number(offering.bathrooms) === 1 ? "" : "s"}</span></div>
-            <div class="amenity-row">${(offering.amenities || []).slice(0, 3).map((amenity) => `<span>${escapeHtml(amenity)}</span>`).join("")}</div>
+            <div class="offering-title-row"><div><p class="offering-location">${escapeHtml(offering.location)}${locationRating ? ` ${locationRating}` : ""}</p><h3>${escapeHtml(offering.name)}</h3></div></div>
+            <div class="category-badge-row card-perks-row"><p class="offering-category">${escapeHtml(offering.category)}</p><span class="card-perk">${bookingStatus}</span></div>
+            <p class="offering-summary">${escapeHtml(description)}</p>
           </div>
           <div class="offering-bottom">
-            <span class="review-copy"><strong>${Number(offering.reviews) > 0 ? `${Number(offering.reviews)} Gather reviews` : "A Gather listing"}</strong><small>${Number(offering.reviews) > 0 ? "Guest feedback" : "Rates and details need confirmation"}</small></span>
-            <div class="price-action"><span class="price"><small>From </small>${money(offering.price)}<small> / night</small></span><button type="button" class="card-dates-button" data-open-offering="${escapeHtml(offering.id)}">View details <span aria-hidden="true">→</span></button></div>
-            <div class="stay-card-dates">${escapeHtml(stayDates(searchCheckin, searchCheckout))} <span>· ${Booking.getNights(searchCheckin, searchCheckout)} nights</span></div>
+            <div class="price-action"><span class="price">${hasDiscount ? `<del>${money(originalPrice)}</del> ` : ""}<small>From </small>${money(offering.price)}<small> / night</small>${stayTotalMarkup}</span><button type="button" class="card-dates-button" data-open-offering="${escapeHtml(offering.id)}">View details <span aria-hidden="true">→</span></button></div>
           </div>
         </div>
       </article>
@@ -665,9 +1079,9 @@
   }
 
   function renderFeaturedOfferings() {
-    const featuredIds = ["luntian-city-hotel", "vigan-heritage-inn", "tagaytay-farmstay"];
+    const featuredIds = ["luntian-city-hotel", "vigan-heritage-inn", "tagaytay-farmstay", "bgc-serviced-suite"];
     const featured = featuredIds.map((id) => state.offerings.find((offering) => offering.id === id)).filter(Boolean);
-    $("#home-featured-grid").innerHTML = featured.map(renderOfferingCard).join("");
+    $("#home-featured-grid").innerHTML = featured.map((offering) => renderOfferingCard(offering)).join("");
     observeOfferingsOnScroll($("#home-featured-grid"));
   }
 
@@ -689,18 +1103,32 @@
   }
 
   function renderOfferings() {
+    refreshPropertyAvailability();
     const filtered = getFilteredOfferings();
-    if (activeTab === "search") renderStayMap(filtered);
-    elements.grid.classList.toggle("list-view", resultsViewMode === "list");
+    const resultsLayout = $("#stay-results-layout");
+    resultsLayout.classList.toggle("map-view", resultsViewMode === "map");
+    if (resultsViewMode === "map") {
+      $("#map-heading-kicker").textContent = "RESULTS MAP";
+      if (activeTab === "search") renderStayMap(filtered);
+    }
+    elements.grid.classList.toggle("list-view", resultsViewMode !== "grid");
     elements.grid.classList.toggle("grid-view", resultsViewMode === "grid");
-    $("#search-breadcrumb-location").textContent = searchTerm || "All destinations";
     $("#stays-title").textContent = searchTerm ? `Stays in ${searchTerm}` : "Stays across the Philippines";
-    elements.grid.innerHTML = filtered.map(renderOfferingCard).join("");
+    elements.grid.innerHTML = filtered.map((offering) => renderOfferingCard(offering)).join("");
     observeOfferingsOnScroll(elements.grid);
-    $("#results-count").innerHTML = `<strong>${filtered.length}</strong> ${filtered.length === 1 ? "place" : "places"} match your search`;
-    $("#results-dates").textContent = `${stayDates(searchCheckin, searchCheckout)} · ${occupancyDetails()}`;
+    $("#results-count").innerHTML = `<strong>${filtered.length}</strong> ${filtered.length === 1 ? "stay" : "stays"}`;
+    const arrival = Booking.parseDate(searchCheckin);
+    const departure = Booking.parseDate(searchCheckout);
+    const monthAndDay = (date) => prettyDate(Booking.toDateString(date), { month: "short", day: "numeric" });
+    const tripRange = arrival && departure && arrival.getFullYear() === departure.getFullYear() &&
+      arrival.getMonth() === departure.getMonth()
+      ? `${new Intl.DateTimeFormat(undefined, { month: "short" }).format(arrival)} ${arrival.getDate()}–${departure.getDate()}`
+      : arrival && departure
+        ? `${monthAndDay(arrival)}–${monthAndDay(departure)}`
+        : stayDates(searchCheckin, searchCheckout);
+    $("#results-dates").textContent = `${tripRange} · ${searchGuests} ${searchGuests === 1 ? "guest" : "guests"}`;
     $("#empty-offerings").classList.toggle("hidden", filtered.length > 0);
-    if (selectedCategory === "Favorites") {
+    if (savedOnly) {
       $("#empty-offerings h3").textContent = state.favorites.length
         ? "No saved places match these filters"
         : "No favorites saved yet";
@@ -716,18 +1144,23 @@
   function renderPlaceDetails(offering) {
     const container = $("#place-detail-content");
     if (!container || !offering) return;
+    if (offering.property) return renderHotelPlaceDetails(offering);
+    searchTerm = String(offering.location || "").split(",")[0].trim() || searchTerm;
     const guests = searchGuests;
     const guestLimit = Number(offering.guests) || 1;
-    const available = Booking.isAvailable(offering, searchCheckin, searchCheckout,
-      state.bookings.concat(state.unavailableDates), guests);
     const amenities = (offering.amenities || []).filter(Boolean);
+    const fallbackAmenities = [
+      ["⌁", "High-speed Wi-Fi"], ["❄", "Air conditioning / Heating"],
+      ["♨", "On-site restaurant"], ["P", "Free parking"],
+      ["◷", "24-hour front desk"], ["ϟ", "Backup generator"]
+    ];
+    const galleryImages = Array.from(new Set([offering.image].concat(Array.isArray(offering.images) ? offering.images : []).filter(Boolean))).slice(0, 5);
+    lightboxImages = galleryImages;
     const reviewCount = Number(offering.reviews) || 0;
     const rating = Number(offering.rating);
-    const availabilityMessage = available
-      ? "These dates appear available. Confirm final availability and terms directly with the property."
-      : "This stay may not be available for these dates or guest count. Try different dates or choose another place.";
 
     container.innerHTML = `
+      ${stickySearchMarkup()}
       <nav class="place-breadcrumb" aria-label="Breadcrumb">
         <button class="place-back-link" type="button" data-tab-link="search"><span aria-hidden="true">←</span> All stays</button>
         <span aria-hidden="true">›</span><span>Philippines</span><span aria-hidden="true">›</span><span>${escapeHtml(offering.location)}</span>
@@ -738,10 +1171,11 @@
         </div>
         <button class="favorite-button place-favorite${state.favorites.includes(offering.id) ? " saved" : ""}" type="button" data-favorite="${escapeHtml(offering.id)}" aria-label="${state.favorites.includes(offering.id) ? "Remove" : "Save"} ${escapeHtml(offering.name)} ${state.favorites.includes(offering.id) ? "from" : "to"} favorites" aria-pressed="${state.favorites.includes(offering.id)}">${state.favorites.includes(offering.id) ? "♥" : "♡"}</button>
       </header>
-      <div class="place-gallery">
-        <img src="${photoUrl(offering.image, 1400)}" alt="${escapeHtml(offeringPhotoAlt(offering))}">
-        <span class="place-gallery-label">${escapeHtml(offering.category)} <span aria-hidden="true">·</span> Philippines</span>
-      </div>
+      ${galleryImages.length > 1
+        ? `<div class="hotel-gallery-grid place-detail-gallery" aria-label="Property photos">${galleryImages.map((image, index) => `<button type="button" data-gallery-index="${index}" aria-label="View photo ${index + 1} of ${galleryImages.length}"><img src="${photoUrl(image, 1600)}" alt="${escapeHtml(offeringPhotoAlt(offering))} photo ${index + 1}" loading="${index ? "lazy" : "eager"}"></button>`).join("")}<button type="button" class="hotel-gallery-all" data-gallery-index="0">Show all photos <span aria-hidden="true">↗</span></button></div>`
+        : galleryImages.length
+          ? `<div class="place-gallery"><button class="place-gallery-photo" type="button" data-gallery-index="0" aria-label="View photo of ${escapeHtml(offering.name)}"><img src="${photoUrl(galleryImages[0], 1400)}" alt="${escapeHtml(offeringPhotoAlt(offering))}"></button><span class="place-gallery-label">${escapeHtml(offering.category)} <span aria-hidden="true">·</span> Philippines</span><button type="button" class="hotel-gallery-all" data-gallery-index="0">Show all photos <span aria-hidden="true">↗</span></button></div>`
+          : `<div class="place-gallery place-gallery-empty"><span class="hotel-gallery-placeholder"><span aria-hidden="true">▧</span><small>Property photo not provided</small></span></div>`}
       <nav class="place-section-nav" aria-label="On this page">
         <button type="button" data-place-scroll="place-overview">Overview</button><button type="button" data-place-scroll="place-about">About</button><button type="button" data-place-scroll="place-facilities">Facilities</button><button type="button" data-place-scroll="place-availability">Availability</button><button type="button" data-place-scroll="place-reviews">Reviews</button>
       </nav>
@@ -764,7 +1198,7 @@
             <div class="place-section-heading"><p class="eyebrow">WHAT'S INCLUDED</p><h2 id="place-facilities-title">Facilities &amp; amenities</h2></div>
             ${amenities.length
               ? `<ul class="place-amenities">${amenities.map((amenity) => `<li><span aria-hidden="true">✓</span>${escapeHtml(amenity)}</li>`).join("")}</ul>`
-              : `<p class="place-detail-note">Facility details haven’t been added yet. Contact the property to confirm what’s available during your stay.</p>`}
+              : `<p class="place-detail-note amenity-confirm-note">These amenities are not confirmed for this listing. Ask the property whether they are available:</p><ul class="place-amenities">${fallbackAmenities.map(([icon, amenity]) => `<li><span class="amenity-fallback-icon" aria-hidden="true">${icon}</span>${escapeHtml(amenity)}</li>`).join("")}</ul>`}
           </section>
           <section class="place-section place-reviews" id="place-reviews" aria-labelledby="place-reviews-title">
             <div class="place-section-heading"><p class="eyebrow">GUEST EXPERIENCES</p><h2 id="place-reviews-title">Reviews</h2></div>
@@ -777,43 +1211,414 @@
           <p class="eyebrow">PLAN YOUR STAY</p>
           <h2 id="place-availability-title">Check dates &amp; price</h2>
           <p class="place-price"><strong>${money(offering.price)}</strong><span> / night</span></p>
-          <form id="place-availability-form">
+          <div id="place-availability-form">
             <div class="place-date-control" data-date-range-control="place"></div>
             <div class="place-occupancy-control" data-occupancy-control="place"></div>
-            <button class="button button-outline place-check-button" type="submit">Check availability</button>
-          </form>
-          <p class="place-availability-message${available ? " is-available" : " is-unavailable"}" id="place-availability-message" role="status">${availabilityMessage}</p>
-          <button class="button button-dark place-request-button" id="place-request-booking" type="button" data-request-place-booking="${escapeHtml(offering.id)}"${available ? "" : " disabled"}>Continue to booking request <span aria-hidden="true">→</span></button>
-          <p class="place-booking-disclosure">No payment is collected here. Your request is saved in Gather; contact the property to confirm your reservation and room arrangements.</p>
+          </div>
+          <div class="place-price-breakdown" aria-live="polite"><span id="place-price-nights">${money(offering.price)} × ${Booking.getNights(searchCheckin, searchCheckout)} nights</span><strong id="place-price-total">Total: ${money(Number(offering.price) * Booking.getNights(searchCheckin, searchCheckout))}</strong></div>
+          <p class="place-availability-message" id="place-availability-message" role="status" aria-live="polite"></p>
+          <button class="button button-dark place-request-button" id="place-request-booking" type="button" data-request-place-booking="${escapeHtml(offering.id)}">Reserve stay <span aria-hidden="true">→</span></button>
+          <p class="place-booking-disclosure">No charge is collected now · Choose a payment preference at checkout.</p>
         </aside>
       </div>
-      <footer class="page-footer place-footer"><a class="footer-brand" href="#home" data-tab-link="home">gather<span class="brand-period">.</span></a><span>Stay somewhere that stays with you.</span><button type="button" class="place-back-link" data-tab-link="search">Browse more places <span aria-hidden="true">→</span></button></footer>
+      <div class="place-footer-action"><button type="button" class="place-back-link" data-tab-link="search">Browse more places <span aria-hidden="true">→</span></button></div>
     `;
 
     renderSearchControls(container);
-    syncOccupancyControls(container);
-    syncDateRangeControls(container);
-    const availabilityForm = $("#place-availability-form");
+    syncSearchForms();
+    replaceSearchParams();
+    updatePlaceAvailability(offering, searchCheckin, searchCheckout, guests);
     $$("[data-place-scroll]", container).forEach((button) => {
       button.addEventListener("click", () => {
         const section = document.getElementById(button.dataset.placeScroll);
         if (section) section.scrollIntoView({ behavior: "smooth", block: "start" });
       });
     });
-    availabilityForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const selectedGuests = searchGuests;
-      const checkin = searchCheckin;
-      const checkout = searchCheckout;
-      if (checkout <= checkin) {
-        showToast("Choose a check-out date after check-in.");
+  }
+
+  function renderHotelPlaceDetails(offering) {
+    const property = offering.property;
+    const container = $("#place-detail-content");
+    searchTerm = property.city || searchTerm;
+    if (propertyDetailMap) {
+      propertyDetailMap.remove();
+      propertyDetailMap = null;
+    }
+    const images = Array.from(new Set((property.images || []).concat(property.rooms.flatMap((room) => room.images || [])).filter(Boolean))).slice(0, 5);
+    const galleryItems = Array.from({ length: 5 }, (_, index) => images[index] || "");
+    lightboxImages = images;
+    const rooms = property.rooms.filter((room) => room.is_active !== false);
+    const reviews = property.reviews || [];
+    const score = Number(property.rating || 0);
+    const scoreLabel = score >= 4.8 ? "Exceptional" : score >= 4.5 ? "Wonderful" : score >= 4 ? "Very good" : score >= 3.5 ? "Good" : "Guest score";
+    const imageButtons = galleryItems.map((image, index) => image
+      ? `<button type="button" data-gallery-index="${index}" aria-label="View photo ${index + 1} of ${images.length}"><img src="${photoUrl(image, 1600)}" alt="${escapeHtml(property.name)} photo ${index + 1}" loading="${index ? "lazy" : "eager"}"></button>`
+      : `<div class="hotel-gallery-placeholder"><span aria-hidden="true">▧</span><small>Photo not provided</small></div>`).join("");
+    const selectedRoom = rooms.find((room) => room.id === selectedHotelRoomId) || rooms[0];
+    selectedHotelRoomId = selectedRoom ? selectedRoom.id : null;
+    const renderRoomRow = (room) => {
+      const maxGuests = Number(room.max_adults) + Number(room.max_children);
+      const inclusions = (room.amenities || []).slice(0, 4).map((amenity) => `<span>${escapeHtml(amenity)}</span>`);
+      if (property.freeCancellation) inclusions.push("<span>Free cancellation</span>");
+      const roomPhoto = (room.images || []).find(Boolean);
+      const roomSelected = selectedRoom && selectedRoom.id === room.id;
+      return `<article class="hotel-room-card">
+        <div class="hotel-room-photo">${roomPhoto ? `<img src="${photoUrl(roomPhoto, 720)}" alt="${escapeHtml(room.name)}" loading="lazy">` : `<span aria-hidden="true">▧</span><small>Room photo not provided</small>`}</div>
+        <div class="hotel-room-information"><h3>${escapeHtml(room.name)}</h3><p>${escapeHtml(room.description || "A room option at this property.")}</p><p class="hotel-room-facts">${escapeHtml(room.bed_type || "Bed details not listed")} · Up to ${maxGuests} guests</p>
+        <div class="hotel-room-amenities">${inclusions.length ? inclusions.join("") : `<span>Inclusions not specified</span>`}</div>
+        <p class="hotel-inventory-note" data-room-availability="${escapeHtml(room.id)}">Checking availability for your dates…</p></div>
+        <div class="hotel-room-rate"><div><strong>${money(room.price_per_night_php)}</strong><small>per room / night</small></div><button type="button" class="button ${roomSelected ? "button-dark" : "button-outline"}" data-select-room="${escapeHtml(room.id)}" data-property-id="${escapeHtml(property.id)}" aria-pressed="${roomSelected}">${roomSelected ? "Selected" : "Select room"}</button></div>
+      </article>`;
+    };
+    const roomRows = rooms.length
+      ? `${rooms.slice(0, 3).map(renderRoomRow).join("")}${rooms.length > 3 ? `<details class="hotel-more-rooms"><summary>More room options (${rooms.length - 3})</summary><div class="hotel-room-list">${rooms.slice(3).map(renderRoomRow).join("")}</div></details>` : ""}`
+      : `<p class="place-detail-note">Room inventory is not set up for this property yet.</p>`;
+    const reviewMarkup = reviews.length ? reviews.map((review) => `<article class="hotel-review-card"><strong>${escapeHtml(review.reviewer_name || "Guest")} · ★ ${Number(review.rating).toFixed(1)}</strong>${review.is_verified ? `<span class="hotel-success">✓ Verified stay</span>` : ""}<div class="hotel-review-scores">${[["Cleanliness", review.cleanliness_score], ["Location", review.location_score], ["Value", review.value_score], ["Service", review.service_score]].filter(([, value]) => value != null && Number.isFinite(Number(value))).map(([label, value]) => `<span>${label} <strong>${Number(value).toFixed(1)}</strong></span>`).join("")}</div><p>${escapeHtml(review.comment)}</p></article>`).join("") : `<p class="place-detail-note">No published guest reviews yet. Sample reviews are not displayed as verified feedback.</p>`;
+    const eligibleReview = currentUser && state.bookings.find((booking) =>
+      booking.propertyId === property.id && booking.accountId === currentUser.id &&
+      booking.status === "confirmed" && booking.checkout < today
+    );
+    const nights = Math.max(1, Booking.getNights(searchCheckin, searchCheckout));
+    const receipt = selectedRoom ? Booking.calculateHotelPrice({
+      nightlyRate: selectedRoom.price_per_night_php, nights, rooms: searchRooms, includeVat: true, promoCode: ""
+    }) : null;
+    const amenityIcons = { "Free Wi-Fi": "⌁", "High-speed Wi-Fi": "⌁", "Air Conditioning": "❄", "Heating": "♨", "On-site restaurant": "🍽", "Free parking": "▣", "Free Parking": "▣", "24-hour front desk": "◷", "Backup Generator": "⚡", "Swimming Pool": "◉", "Spa": "✳", "Beachfront": "⌁", "Free Breakfast": "☕" };
+    const amenities = (property.amenities || []).filter(Boolean);
+    container.innerHTML = `
+      ${stickySearchMarkup()}
+      <nav class="place-breadcrumb" aria-label="Breadcrumb"><button class="place-back-link" type="button" data-tab-link="search"><span aria-hidden="true">←</span> All stays</button><span aria-hidden="true">›</span><span>${escapeHtml(property.region)}</span><span aria-hidden="true">›</span><span>${escapeHtml(property.city)}</span></nav>
+      <header class="hotel-place-heading"><div><p class="eyebrow">${escapeHtml(property.type)}${property.starRating ? ` · ${Number(property.starRating)} star` : ""}</p><h1 id="place-title">${escapeHtml(property.name)}</h1><p>${escapeHtml(property.address)}, ${escapeHtml(property.city)}, ${escapeHtml(property.province)}</p></div><button class="favorite-button place-favorite${state.favorites.includes(offering.id) ? " saved" : ""}" type="button" data-favorite="${escapeHtml(offering.id)}" aria-label="Save ${escapeHtml(property.name)}" aria-pressed="${state.favorites.includes(offering.id)}">${state.favorites.includes(offering.id) ? "♥" : "♡"}</button></header>
+      <div class="hotel-gallery-grid" aria-label="Property photos">${imageButtons}${images.length ? `<button type="button" class="hotel-gallery-all" data-gallery-index="0">Show all photos <span aria-hidden="true">↗</span></button>` : ""}</div>
+      <nav class="hotel-section-nav" aria-label="Property details"><button type="button" data-hotel-scroll="place-about">Overview</button><button type="button" data-hotel-scroll="place-availability">Rooms</button><button type="button" data-hotel-scroll="place-reviews">Reviews</button><button type="button" data-hotel-scroll="place-house-rules">House rules</button></nav>
+      ${property.isSample ? `<p class="hotel-sample-disclaimer">Demo listing: property, address, rates, photos, and inventory are sample content, not a real reservation offer.</p>` : ""}
+      <div class="hotel-details-grid"><div class="hotel-details-main">
+        <section class="hotel-section" id="place-about"><div class="hotel-section-heading"><div><p class="eyebrow">THE STAY</p><h2>Overview</h2></div>${reviews.length ? `<span class="hotel-score">${score.toFixed(1)}<small>/ 5</small></span>` : `<span class="hotel-score hotel-score-empty">New</span>`}</div><p>${escapeHtml(property.description || "Contact the property for more details.")}</p><p class="place-detail-note">${reviews.length ? `${scoreLabel} · ${reviews.length} published review${reviews.length === 1 ? "" : "s"}` : "No guest rating yet."}</p><h3 class="hotel-amenity-heading">Key amenities</h3>${amenities.length ? `<ul class="hotel-amenity-grid">${amenities.slice(0, 6).map((amenity) => `<li><span aria-hidden="true">${escapeHtml(amenityIcons[amenity] || "✓")}</span>${escapeHtml(amenity)}</li>`).join("")}</ul>${amenities.length > 6 ? `<button type="button" class="button button-outline" aria-haspopup="dialog" data-show-all-amenities="${escapeHtml(property.id)}">Show all amenities (${amenities.length})</button>` : ""}` : `<p class="place-detail-note">Amenities have not been listed yet.</p>`}</section>
+        <section class="hotel-section" id="place-availability"><div class="hotel-section-heading"><div><p class="eyebrow">ROOM OPTIONS</p><h2>Select Your Room</h2></div><span class="hotel-date-note">${escapeHtml(stayDates(searchCheckin, searchCheckout))}</span></div><p class="place-detail-note">${searchGuests} guests · ${searchRooms} room${searchRooms === 1 ? "" : "s"}. Room availability is checked for your selected dates and again when you submit a request.</p><div class="hotel-room-list">${roomRows}</div></section>
+        <section class="hotel-section" id="place-reviews"><div class="hotel-section-heading"><div><p class="eyebrow">GUEST EXPERIENCES</p><h2>Guest reviews</h2></div>${eligibleReview ? `<button type="button" class="button button-outline" data-write-review="${escapeHtml(eligibleReview.id)}">Write a review</button>` : ""}</div><div class="hotel-review-list">${reviewMarkup}</div></section>
+        <section class="hotel-section" id="place-house-rules"><h2>House rules</h2><div class="hotel-house-rules"><p><strong>Check-in</strong><span>${escapeHtml(displayTime(property.checkInTime, "Time not listed"))}</span></p><p><strong>Check-out</strong><span>${escapeHtml(displayTime(property.checkOutTime, "Time not listed"))}</span></p><p><strong>Cancellation</strong><span>${escapeHtml(property.cancellationPolicy || "Contact the property for its cancellation terms.")}</span></p></div></section>
+      </div>
+      <aside class="hotel-booking-card" id="hotel-booking-card"><p class="eyebrow">YOUR PHILIPPINE STAY</p><h2>${selectedRoom ? escapeHtml(selectedRoom.name) : "Choose a room"}</h2><p class="hotel-starting-rate"><strong id="hotel-selected-rate">${selectedRoom ? `${money(selectedRoom.price_per_night_php)} / room / night` : "Rates not listed"}</strong></p>
+        <div class="hotel-estimate-lines" id="hotel-booking-breakdown">${receipt ? `<div class="receipt-row"><span>${money(selectedRoom.price_per_night_php)} × ${nights} nights × ${searchRooms} room${searchRooms === 1 ? "" : "s"}</span><strong>${money(receipt.base)}</strong></div>${receipt.vat ? `<div class="receipt-row"><span>Estimated taxes &amp; service fees</span><strong>${money(receipt.vat)}</strong></div>` : ""}<div class="receipt-row total"><span>Total in PHP · estimate</span><strong>${money(receipt.total)}</strong></div>` : ""}</div>
+        <div class="hotel-policy-list"><span><strong>Check-in</strong> ${escapeHtml(displayTime(property.checkInTime, "Time not listed"))}</span><span><strong>Check-out</strong> ${escapeHtml(displayTime(property.checkOutTime, "Time not listed"))}</span><span><strong>Payment options</strong> ${(property.paymentMethods || []).map((method) => escapeHtml(({ gcash: "GCash (mock)", maya: "Maya (mock)", card: "Card (mock)", pay_at_property: "Pay at property" })[method] || method)).join(", ")}</span></div>
+        ${selectedRoom ? `<button type="button" class="button button-primary hotel-reserve-button" data-book-room="${escapeHtml(selectedRoom.id)}" data-property-id="${escapeHtml(property.id)}">Reserve now <span aria-hidden="true">→</span></button>` : ""}
+        <p class="hotel-confirmation-note">Request pending until the host accepts. Payment choices are recorded for the request only; Gather does not process payments.</p>
+      </aside></div>
+      ${selectedRoom ? `<div class="mobile-booking-bar"><span><strong>${money(selectedRoom.price_per_night_php)}</strong><small> / room / night · estimate</small></span><button type="button" class="button button-primary" data-book-room="${escapeHtml(selectedRoom.id)}" data-property-id="${escapeHtml(property.id)}">Reserve now</button></div>` : ""}
+      <div class="place-footer-action"><button type="button" class="place-back-link" data-tab-link="search">Browse more places <span aria-hidden="true">→</span></button></div>`;
+    renderSearchControls(container);
+    syncSearchForms();
+    replaceSearchParams();
+    $('[data-search-field="destination"]', container).value = property.city;
+    $$("[data-place-scroll]", container).forEach((button) => {
+      button.addEventListener("click", () => {
+        const section = document.getElementById(button.dataset.placeScroll);
+        if (section) section.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    $$("[data-hotel-scroll]", container).forEach((button) => {
+      button.addEventListener("click", () => {
+        const section = document.getElementById(button.dataset.hotelScroll);
+        if (section) section.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    rooms.forEach((room) => {
+      GatherData.getRoomAvailability(room.id, searchCheckin, searchCheckout).then((available) => {
+        const label = $$("[data-room-availability]", container).find((element) => element.dataset.roomAvailability === room.id);
+        if (!label || !label.isConnected) return;
+        label.textContent = available === 0 ? "No rooms available for these dates" : available <= 2 ? `Only ${available} room${available === 1 ? "" : "s"} left for these dates` : `${available} rooms available for these dates`;
+        label.classList.toggle("is-low", available > 0 && available <= 2);
+      }).catch((error) => {
+        console.error("Could not load room availability for the selected dates.", error);
+        const label = $$("[data-room-availability]", container).find((element) => element.dataset.roomAvailability === room.id);
+        if (label && label.isConnected) label.textContent = "Confirm room availability when you reserve.";
+      });
+    });
+  }
+
+  function initializePropertyDetailMap(property) {
+    const mapElement = $("#property-detail-map");
+    if (!mapElement) return;
+    const hasLocation = property.latitude !== null && property.latitude !== undefined &&
+      property.longitude !== null && property.longitude !== undefined &&
+      Number.isFinite(Number(property.latitude)) && Number.isFinite(Number(property.longitude));
+    if (!hasLocation) {
+      mapElement.textContent = "A map location has not been added for this property.";
+      return;
+    }
+    if (!window.L) {
+      mapElement.textContent = "The map needs an internet connection to load.";
+      return;
+    }
+    const center = [Number(property.latitude), Number(property.longitude)];
+    propertyDetailMap = window.L.map(mapElement, { scrollWheelZoom: false, minZoom: 5, maxZoom: 16 }).setView(center, 13);
+    window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(propertyDetailMap);
+    window.L.marker(center).addTo(propertyDetailMap).bindPopup(escapeHtml(property.name));
+    window.setTimeout(() => propertyDetailMap && propertyDetailMap.invalidateSize(), 0);
+  }
+
+  function selectHotelRoom(propertyId, roomId) {
+    const offering = state.offerings.find((item) => item.propertyId === propertyId);
+    const property = offering && offering.property;
+    const room = property && property.rooms.find((item) => item.id === roomId);
+    if (!room || !offering) return;
+    selectedHotelRoomId = room.id;
+    $$(".hotel-room-card").forEach((card) => {
+      const button = $("[data-select-room]", card);
+      const selected = button && button.dataset.selectRoom === room.id;
+      card.classList.toggle("selected", Boolean(selected));
+      if (button) {
+        button.classList.toggle("button-dark", Boolean(selected));
+        button.classList.toggle("button-outline", !selected);
+        button.setAttribute("aria-pressed", String(Boolean(selected)));
+        button.textContent = selected ? "Selected" : "Select room";
+      }
+    });
+    const nights = Math.max(1, Booking.getNights(searchCheckin, searchCheckout));
+    const receipt = Booking.calculateHotelPrice({
+      nightlyRate: room.price_per_night_php, nights, rooms: searchRooms, includeVat: true, promoCode: ""
+    });
+    $("#hotel-booking-card h2").textContent = room.name;
+    $("#hotel-selected-rate").textContent = `${money(room.price_per_night_php)} / room / night`;
+    $("#hotel-booking-breakdown").innerHTML = `<div class="receipt-row"><span>${money(room.price_per_night_php)} × ${nights} nights × ${searchRooms} room${searchRooms === 1 ? "" : "s"}</span><strong>${money(receipt.base)}</strong></div>${receipt.vat ? `<div class="receipt-row"><span>Estimated taxes &amp; service fees</span><strong>${money(receipt.vat)}</strong></div>` : ""}<div class="receipt-row total"><span>Total in PHP · estimate</span><strong>${money(receipt.total)}</strong></div>`;
+    $$("[data-book-room]", $("#hotel-booking-card")).forEach((button) => { button.dataset.bookRoom = room.id; });
+    $$(".mobile-booking-bar [data-book-room]").forEach((button) => {
+      button.dataset.bookRoom = room.id;
+      $("strong", button.previousElementSibling).textContent = money(room.price_per_night_php);
+    });
+  }
+
+  function showLightbox(index) {
+    if (!lightboxImages.length) return;
+    lightboxIndex = (index + lightboxImages.length) % lightboxImages.length;
+    $("#lightbox-image").src = photoUrl(lightboxImages[lightboxIndex], 1800);
+    $("#lightbox-image").alt = `Property photo ${lightboxIndex + 1} of ${lightboxImages.length}`;
+    $("#lightbox-caption").textContent = `${lightboxIndex + 1} of ${lightboxImages.length}`;
+    $("#property-lightbox").classList.remove("hidden");
+    $("#property-lightbox").setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  function closeLightbox() {
+    $("#property-lightbox").classList.add("hidden");
+    $("#property-lightbox").setAttribute("aria-hidden", "true");
+    if (elements.modal.classList.contains("hidden")) document.body.classList.remove("modal-open");
+  }
+
+  function openReviewForm(bookingId) {
+    const booking = state.bookings.find((item) => item.id === bookingId);
+    if (!booking || !booking.propertyId || !currentUser || booking.accountId !== currentUser.id || booking.status !== "confirmed" || booking.checkout >= today) return;
+    elements.modal.classList.remove("auth-backdrop", "auth-modal");
+    elements.modalContent.innerHTML = `<div class="modal-heading"><span class="modal-kicker">VERIFIED COMPLETED STAY</span><h2 id="modal-title">Share your <em>experience.</em></h2><p>Your review will be held for moderation before it appears publicly.</p></div><form class="offering-form" id="hotel-review-form" data-booking-id="${escapeHtml(booking.id)}">
+      <label>Overall rating<select name="rating" required>${[5,4,3,2,1].map((score) => `<option value="${score}">${score} out of 5</option>`).join("")}</select></label>
+      <div class="form-grid">${[["cleanliness","Cleanliness"],["location","Location"],["value","Value"],["service","Service"]].map(([key,label]) => `<label>${label}<select name="${key}" required>${[5,4,3,2,1].map((score) => `<option value="${score}">${score} / 5</option>`).join("")}</select></label>`).join("")}</div>
+      <label>Your review<textarea name="comment" rows="4" minlength="10" maxlength="2000" required></textarea></label><p class="form-error hidden" id="hotel-review-error" role="alert"></p><div class="confirm-row"><span class="form-hint">Only the guest who booked this completed stay can submit its review.</span><button class="button button-primary" type="submit">Submit review</button></div>
+    </form>`;
+    elements.modal.classList.remove("hidden");
+    elements.modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  async function openHotelCheckout(offeringId, roomId) {
+    const offering = state.offerings.find((item) => item.id === offeringId);
+    const room = offering && offering.property && offering.property.rooms.find((item) => item.id === roomId);
+    if (!offering || !room) return;
+    if (!currentUser || currentUser.isAnonymous) {
+      pendingHotelRoomId = roomId;
+      openAuthModal("signup", "guest", { type: "booking", offeringId });
+      return;
+    }
+    try {
+      const available = await GatherData.checkRoomAvailability(room.id, searchCheckin, searchCheckout, searchRooms);
+      if (!available) {
+        showToast("That room is not available for the selected dates or room count.");
         return;
       }
-      searchCheckin = checkin;
-      searchCheckout = checkout;
-      syncSearchForms();
-      updatePlaceAvailability(offering, checkin, checkout, selectedGuests);
-    });
+    } catch (error) {
+      console.error("Could not check room availability.", error);
+      showToast(`Could not check room availability: ${error.message}`);
+      return;
+    }
+    activeOfferingId = offeringId;
+    const methods = offering.property.paymentMethods || ["gcash", "maya", "card", "pay_at_property"];
+    const labels = { gcash: "GCash", maya: "Maya", card: "Card", pay_at_property: "Pay at Property" };
+    const initialPaymentMethod = methods.includes("pay_at_property") ? "pay_at_property" : methods[0];
+    const nights = Booking.getNights(searchCheckin, searchCheckout);
+    const initialTotal = Number(room.price_per_night_php) * nights * searchRooms;
+    elements.modal.classList.remove("auth-backdrop", "auth-modal");
+    elements.modalContent.innerHTML = `
+      <div class="checkout-compact-header"><div><span class="modal-kicker">${escapeHtml(offering.property.isSample ? "DEMO PROPERTY" : "ROOM BOOKING")}</span><h2 id="modal-title">${escapeHtml(offering.name)}</h2><p id="hotel-checkout-header-dates">${escapeHtml(stayDates(searchCheckin, searchCheckout))} · ${searchGuests} guests · ${escapeHtml(room.name)}</p></div><strong id="hotel-checkout-header-total">${money(initialTotal)}</strong></div>
+      <form class="hotel-checkout" id="hotel-checkout-form" data-offering-id="${escapeHtml(offeringId)}" data-room-id="${escapeHtml(roomId)}">
+        <div class="hotel-checkout-main">
+          <section class="hotel-checkout-card"><h3>Dates &amp; guests</h3><div class="checkout-quick-fields"><label>Check in<input name="checkin" type="date" min="${minDate}" value="${escapeHtml(searchCheckin)}" required></label><label>Check out<input name="checkout" type="date" min="${escapeHtml(Booking.addDays(searchCheckin, 1))}" value="${escapeHtml(searchCheckout)}" required></label><label>Guests<input name="guests" type="number" min="1" max="${(Number(room.max_adults) + Number(room.max_children)) * Number(room.total_inventory)}" value="${searchGuests}" required></label><label>Rooms<input name="rooms" type="number" min="1" max="${Number(room.total_inventory)}" value="${searchRooms}" required></label></div></section>
+          <section class="hotel-checkout-card"><h3>Your details</h3><div class="signed-in-details"><span class="profile-dot">${escapeHtml((currentUser.name || "G").charAt(0).toUpperCase())}</span><div><strong>${escapeHtml(currentUser.name || "Gather guest")}</strong><span>${escapeHtml(currentUser.email || "")}</span></div><small>Signed-in guest</small></div><input type="hidden" name="guestName" value="${escapeHtml(currentUser.name || "")}"><input type="hidden" name="guestEmail" value="${escapeHtml(currentUser.email || "")}"><label>Mobile number (+63)<input name="guestPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+639171234567" value="${escapeHtml(currentUser.phone || "")}" pattern="\\+639[0-9]{9}" required></label></section>
+          <section class="hotel-checkout-card"><h3>Payment &amp; promo</h3><div class="payment-method-grid">${methods.map((method) => `<label class="payment-choice"><input type="radio" name="paymentMethod" value="${escapeHtml(method)}"${method === initialPaymentMethod ? " checked" : ""} required><span>${escapeHtml(labels[method] || method)}</span></label>`).join("")}</div><label class="wallet-reference" id="wallet-reference-label" hidden>Mock e-wallet reference<input name="paymentReference" type="text" minlength="4" maxlength="32" pattern="[A-Za-z0-9-]{4,32}" placeholder="Example: GC-123456" autocomplete="off"></label><details class="checkout-optional"><summary>+ Add promo code (e.g. PINAS10)</summary><label>Promo code<input type="text" name="promoCode" maxlength="30" autocomplete="off" placeholder="PINAS10 or STAYCATION500"></label><p class="form-error hidden" id="hotel-promo-error" role="status"></p></details><details class="checkout-optional"><summary>+ Add a note for your host</summary><label>Note for your host<textarea name="specialRequests" rows="2" maxlength="1000" placeholder="Optional"></textarea></label></details><p class="form-hint">Payment selection is a demo preference only. No card or wallet is charged; the request stays pending until the host reviews it.</p></section>
+        </div>
+        <aside class="hotel-receipt"><h3>Price breakdown</h3><p class="form-hint" id="hotel-receipt-description">${escapeHtml(stayDates(searchCheckin, searchCheckout))} · ${escapeHtml(room.name)}</p><div id="hotel-receipt-lines"></div><p class="loyalty-points-preview" id="loyalty-points-preview" role="status"></p><div class="receipt-controls"><label><input type="checkbox" name="includeVat" checked> Include 12% VAT / service estimate</label></div><p class="form-error hidden" id="hotel-checkout-error" role="alert"></p></aside>
+      </form>`;
+    elements.modal.classList.remove("hidden");
+    elements.modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+    $(".modal", elements.modal).classList.add("checkout-modal");
+    const checkoutFooter = $("#modal-sticky-footer");
+    checkoutFooter.innerHTML = `<span>Demo payment only · No charge is processed.</span><button class="button button-primary" id="hotel-sticky-confirm" type="submit" form="hotel-checkout-form">Confirm Booking (${money(initialTotal)}) <span aria-hidden="true">→</span></button>`;
+    checkoutFooter.hidden = false;
+    const walletReference = $("#wallet-reference-label");
+    const walletReferenceInput = $("#hotel-checkout-form").elements.paymentReference;
+    const needsWalletReference = ["gcash", "maya"].includes(initialPaymentMethod);
+    walletReference.hidden = !needsWalletReference;
+    walletReferenceInput.required = needsWalletReference;
+    updateHotelReceipt($("#hotel-checkout-form"));
+  }
+
+  function updateHotelReceipt(form) {
+    if (!form) return;
+    const offering = state.offerings.find((item) => item.id === form.dataset.offeringId);
+    const room = offering && offering.property.rooms.find((item) => item.id === form.dataset.roomId);
+    if (!room) return;
+    const data = new FormData(form);
+    const nights = Booking.getNights(data.get("checkin"), data.get("checkout"));
+    const rooms = Number(data.get("rooms") || 1);
+    const guests = Number(data.get("guests") || 1);
+    let total;
+    let promoError = "";
+    try {
+      total = Booking.calculateHotelPrice({
+        nightlyRate: room.price_per_night_php, nights, rooms,
+        includeVat: data.get("includeVat") === "on", promoCode: data.get("promoCode")
+      });
+    } catch (error) {
+      promoError = error.message;
+      const base = Number(room.price_per_night_php) * Math.max(0, nights) * rooms;
+      const vat = data.get("includeVat") === "on" ? Math.round(base * 0.12) : 0;
+      total = { base, vat, discount: 0, total: base + vat };
+    }
+    const promoErrorElement = $("#hotel-promo-error");
+    promoErrorElement.textContent = promoError;
+    promoErrorElement.classList.toggle("hidden", !promoError);
+    if (promoError) promoErrorElement.closest("details").open = true;
+    $("#hotel-receipt-lines").innerHTML = `<div class="receipt-row"><span>${money(room.price_per_night_php)} × ${nights} nights × ${rooms} room${rooms === 1 ? "" : "s"}</span><strong>${money(total.base)}</strong></div>${total.vat ? `<div class="receipt-row"><span>12% VAT / service estimate</span><strong>${money(total.vat)}</strong></div>` : ""}${total.discount ? `<div class="receipt-row"><span>Promo ${escapeHtml(total.promoCode)}</span><strong>−${money(total.discount)}</strong></div>` : ""}<div class="receipt-row total"><span>Estimated total</span><strong>${money(total.total)}</strong></div>`;
+    $("#loyalty-points-preview").textContent = `Estimated ${Math.floor(total.total / 100)} Gather points · preview only (1 point per ₱100 of final total)`;
+    $("#hotel-checkout-header-dates").textContent = `${stayDates(data.get("checkin"), data.get("checkout"))} · ${guests} guests · ${room.name}`;
+    $("#hotel-checkout-header-total").textContent = money(total.total);
+    $("#hotel-sticky-confirm").innerHTML = `Confirm Booking (${money(total.total)}) <span aria-hidden="true">→</span>`;
+    const checkin = form.elements.checkin;
+    const checkout = form.elements.checkout;
+    checkout.min = Booking.addDays(checkin.value, 1);
+  }
+
+  async function submitHotelCheckout(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const error = $("#hotel-checkout-error");
+    const button = $("#hotel-sticky-confirm");
+    error.classList.add("hidden");
+    let guestPhone;
+    let price;
+    try {
+      guestPhone = Booking.validatePhilippineMobile(data.get("guestPhone"));
+      price = Booking.calculateHotelPrice({
+        nightlyRate: Number(state.offerings.find((item) => item.id === form.dataset.offeringId).property.rooms.find((item) => item.id === form.dataset.roomId).price_per_night_php),
+        nights: Booking.getNights(data.get("checkin"), data.get("checkout")),
+        rooms: Number(data.get("rooms")),
+        includeVat: data.get("includeVat") === "on",
+        promoCode: data.get("promoCode")
+      });
+    } catch (caught) {
+      error.textContent = caught.message;
+      error.classList.remove("hidden");
+      return;
+    }
+    const paymentMethod = String(data.get("paymentMethod") || "");
+    const paymentReference = String(data.get("paymentReference") || "").trim();
+    if (["gcash", "maya"].includes(paymentMethod) && !/^[A-Za-z0-9-]{4,32}$/.test(paymentReference)) {
+      error.textContent = "Enter a 4–32 character mock reference for your e-wallet selection.";
+      error.classList.remove("hidden");
+      return;
+    }
+    const offering = state.offerings.find((item) => item.id === form.dataset.offeringId);
+    const room = offering.property.rooms.find((item) => item.id === form.dataset.roomId);
+    if (Number(data.get("guests")) > (Number(room.max_adults) + Number(room.max_children)) * Number(data.get("rooms"))) {
+      error.textContent = "The selected room count cannot accommodate that many guests.";
+      error.classList.remove("hidden");
+      return;
+    }
+    button.disabled = true;
+    try {
+      const booking = await GatherData.createPropertyBooking({
+        roomId: room.id, checkin: data.get("checkin"), checkout: data.get("checkout"),
+        guests: Number(data.get("guests")), rooms: Number(data.get("rooms")),
+        guestName: String(data.get("guestName")).trim(), guestPhone,
+        specialRequests: String(data.get("specialRequests") || "").trim(),
+        paymentMethod, paymentReference: ["gcash", "maya"].includes(paymentMethod) ? paymentReference : "",
+        includeVat: data.get("includeVat") === "on", promoCode: price.promoCode
+      });
+      Object.assign(booking, {
+        offeringId: offering.id, offeringName: offering.name, location: offering.location,
+        image: offering.image, category: offering.category, roomName: room.name,
+        propertyAddress: offering.property.address, status: booking.status || "pending"
+      });
+      closeModal();
+      state.bookings.push(booking);
+      voucherBookingId = booking.id;
+      navigate("voucher");
+      refreshSharedData().catch((refreshError) => {
+        console.error("Hotel booking request was saved, but shared data could not be refreshed.", refreshError);
+        showToast(`Request saved, but refresh failed: ${refreshError.message}`);
+      });
+      if (GatherEmailNotifications.isConfigured()) {
+        GatherEmailNotifications.sendGuestVoucher(booking).catch((emailError) => {
+          console.error("Could not send the guest voucher email.", emailError);
+          showToast("Request saved, but the guest voucher email could not be sent.");
+        });
+      } else {
+        sendGuestBookingEmail(booking.id, "request_received");
+      }
+      if (!offering.property.isSample) {
+        GatherData.sendBookingUpdate(booking.id, "host_new_booking").catch((emailError) => {
+          console.error("Could not send the host booking alert.", emailError);
+          showToast("Request saved, but the host email alert could not be sent.");
+        });
+      }
+      showToast("Booking request saved. It is not confirmed until the property accepts it.");
+    } catch (caught) {
+      error.textContent = caught.message;
+      error.classList.remove("hidden");
+      button.disabled = false;
+    }
+  }
+
+  function renderVoucher() {
+    const booking = state.bookings.find((item) => item.id === voucherBookingId);
+    const content = $("#voucher-content");
+    if (!content) return;
+    if (!booking) {
+      content.innerHTML = `<div class="voucher-card"><p class="eyebrow">GATHER BOOKING</p><h1>Voucher not found</h1><p>Open a booking from your trips to view its details.</p><button type="button" class="button button-primary" data-tab-link="bookings">View my bookings</button></div>`;
+      return;
+    }
+    const status = booking.status === "confirmed" ? "Accepted by host" : booking.status === "cancelled" ? "Cancelled" : "Request pending";
+    const propertyOffering = state.offerings.find((item) => item.propertyId === booking.propertyId);
+    const room = propertyOffering && propertyOffering.property && propertyOffering.property.rooms.find((item) => item.id === booking.roomId);
+    content.innerHTML = `<article class="voucher-card"><p class="eyebrow">GATHER · PHILIPPINE STAY REQUEST</p><span class="voucher-reference">${escapeHtml(bookingReference(booking))}</span><h1 id="voucher-title">${escapeHtml(booking.offeringName)}</h1><p>${escapeHtml(booking.location || "")}</p><span class="hotel-badge">${escapeHtml(status)}</span><p class="place-detail-note">This is a Gather booking request, not a property-issued confirmation. Contact the property directly to verify your reservation, room, and payment terms.</p><div class="voucher-details"><div><small>Guest</small><strong>${escapeHtml(booking.name || currentUser && currentUser.name || "")}</strong></div><div><small>Room</small><strong>${escapeHtml(booking.roomName || room && room.name || "Room details in booking")}</strong></div><div><small>Check-in</small><strong>${escapeHtml(prettyDate(booking.checkin))}</strong></div><div><small>Check-out</small><strong>${escapeHtml(prettyDate(booking.checkout))}</strong></div><div><small>Guests / rooms</small><strong>${Number(booking.guestsCount || booking.guests)} guests · ${Number(booking.roomsCount || 1)} room(s)</strong></div><div><small>Payment selection</small><strong>${escapeHtml(({ gcash: "GCash (mock)", maya: "Maya (mock)", card: "Card (mock)", pay_at_property: "Pay at property" })[booking.paymentMethod] || "Not recorded")}</strong></div><div><small>Estimated total</small><strong>${money(booking.totalPrice || booking.total)}</strong></div><div><small>Discount</small><strong>${booking.discount ? `−${money(booking.discount)}` : "None"}</strong></div><div><small>Price includes</small><strong>${money(booking.basePrice || booking.total)} base · ${money(booking.vat || 0)} estimated VAT</strong></div></div><div class="voucher-actions"><button type="button" class="button button-primary" data-print-voucher>Print voucher</button><button type="button" class="button button-outline" data-tab-link="bookings">My bookings</button></div></article>`;
+  }
+
+  function highlightOfferingCard(offeringId) {
+    const reveal = () => {
+      const card = $$("[data-offering-card]").find((item) => item.dataset.offeringCard === offeringId);
+      if (!card) return;
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      card.classList.add("map-highlighted");
+      window.setTimeout(() => card.classList.remove("map-highlighted"), 2200);
+    };
+    if ($("#stay-results-layout").classList.contains("map-expanded")) {
+      setMapExpanded(false);
+      window.setTimeout(reveal, 280);
+    } else {
+      reveal();
+    }
   }
 
   function renderStayMap(offerings) {
@@ -829,18 +1634,18 @@
       stayMap = window.L.map(mapElement, {
         scrollWheelZoom: false,
         minZoom: 5,
-        maxZoom: 12,
+        maxZoom: 15,
         maxBounds: philippinesBounds,
         maxBoundsViscosity: 1
       });
-      const tiles = window.L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+      const tiles = window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
         minZoom: 5,
-        maxZoom: 12,
-        attribution: 'Tiles &copy; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       }).addTo(stayMap);
       tiles.on("tileerror", () => { status.textContent = "Map tiles could not load. Check your internet connection."; });
       stayMap.on("zoomend", refreshMapMarkerPresentation);
-      stayMap.setView([12.5, 122], 4);
+      stayMap.setView([12.5, 122], 5);
       loadCountryBoundary();
     }
     const mapped = offerings.filter((offering) =>
@@ -858,6 +1663,7 @@
       let marker = stayMarkers.get(offering.id);
       if (!marker) {
         marker = window.L.marker([Number(offering.latitude), Number(offering.longitude)]).addTo(stayMap);
+        marker.on("click", () => highlightOfferingCard(offering.id));
         marker.on("mouseover", () => {
           window.clearTimeout(mapPopupCloseTimer);
           marker.openPopup();
@@ -874,10 +1680,35 @@
     });
     mappedMapOfferings = mapped;
     refreshMapMarkerPresentation();
+    const focusKey = searchTerm.trim().toLowerCase();
+    if (focusKey !== mapFocusSearchKey) {
+      mapFocusSearchKey = focusKey;
+      focusStayMap(mapped);
+    }
     status.textContent = mapped.length === offerings.length
       ? `${mapped.length} ${mapped.length === 1 ? "stay" : "stays"} on the map`
       : `${mapped.length} of ${offerings.length} stays mapped`;
     window.requestAnimationFrame(() => stayMap.invalidateSize());
+  }
+
+  function focusStayMap(offerings) {
+    if (!stayMap) return;
+    const query = searchTerm.trim().toLowerCase();
+    const destination = mapDestinationCenters.find((item) => item.terms.some((term) => query.includes(term)));
+    if (destination) {
+      stayMap.setView(destination.center, 13);
+      return;
+    }
+    const locations = offerings
+      .filter((offering) => Number.isFinite(Number(offering.latitude)) && Number.isFinite(Number(offering.longitude)))
+      .map((offering) => [Number(offering.latitude), Number(offering.longitude)]);
+    if (locations.length === 1) {
+      stayMap.setView(locations[0], 13);
+    } else if (locations.length > 1) {
+      stayMap.fitBounds(window.L.latLngBounds(locations).pad(0.12), { maxZoom: 12 });
+    } else {
+      fitCountryBounds();
+    }
   }
 
   async function loadCountryBoundary() {
@@ -911,7 +1742,7 @@
       }).addTo(stayMap);
       countryBoundary.bringToFront();
       stayMap.setMaxBounds(bounds.pad(0.09));
-      fitCountryBounds();
+      if (!searchTerm.trim()) fitCountryBounds();
     } catch (error) {
       console.error("Could not load the Philippines map boundary.", error);
       $("#map-status").textContent = "Philippines outline unavailable.";
@@ -1036,22 +1867,87 @@
   }
 
   function renderBookings() {
-    const bookings = currentUser
+    const allBookings = currentUser
       ? state.bookings.filter((booking) => booking.accountId === currentUser.id).sort((a, b) => a.checkin.localeCompare(b.checkin))
       : [];
-    $("#booking-count").textContent = String(bookings.filter((booking) => booking.status !== "cancelled").length);
-    $("#empty-bookings").classList.toggle("hidden", bookings.length > 0);
-    elements.bookingList.innerHTML = bookings.map((booking) => `
-      <article class="booking-card${booking.status === "cancelled" ? " cancelled" : ""}">
-        <div class="booking-photo-wrap"><img class="booking-photo" src="${photoUrl(booking.image, 420)}" alt="${escapeHtml(booking.offeringName)}"><span class="booking-category">${escapeHtml(booking.status === "pending" ? "Request pending" : booking.status === "confirmed" ? "Marked confirmed" : "Cancelled")}</span></div>
+    const activeBookingCount = allBookings.filter((booking) => booking.status !== "cancelled").length;
+    $("#booking-count").textContent = String(activeBookingCount);
+    $("#booking-count").hidden = activeBookingCount === 0;
+    const completed = (booking) => booking.status === "confirmed" && booking.checkout < today;
+    const matchingBookings = bookingReferenceSearch
+      ? allBookings.filter((booking) =>
+        bookingReference(booking).includes(bookingReferenceSearch) ||
+        String(booking.id || "").toUpperCase().includes(bookingReferenceSearch))
+      : allBookings;
+    const bookings = bookingReferenceSearch ? matchingBookings
+      : bookingFilter === "completed" ? allBookings.filter(completed)
+      : bookingFilter === "cancelled" ? allBookings.filter((booking) => ["cancelled", "rejected"].includes(booking.status))
+        : bookingFilter === "upcoming" ? allBookings.filter((booking) => !["cancelled", "rejected"].includes(booking.status) && !completed(booking))
+          : [];
+    const wishlistMode = bookingFilter === "wishlist";
+    const wishlist = state.offerings.filter((offering) => state.favorites.includes(offering.id));
+    $("#booking-reference-input").value = bookingReferenceSearch;
+    $("#booking-reference-error").textContent = bookingReferenceSearch && !matchingBookings.length
+      ? "No booking with that reference was found in your account."
+      : "";
+    $("#booking-reference-error").classList.toggle("hidden", !bookingReferenceSearch || matchingBookings.length > 0);
+    $("#wishlist-grid").hidden = !wishlistMode;
+    elements.bookingList.hidden = wishlistMode;
+    $("#empty-bookings").classList.toggle("hidden", wishlistMode ? wishlist.length > 0 : bookings.length > 0);
+    $("#empty-bookings h3").textContent = wishlistMode ? "No saved stays yet" : bookingReferenceSearch ? "No matching trip" : "You haven’t gone anywhere yet";
+    $("#empty-bookings p").textContent = wishlistMode ? "Tap a stay’s heart to keep it here for later." : bookingReferenceSearch ? "Check the Reference ID and try again." : "There’s a good little place out there with your name on it.";
+    $("#wishlist-grid").innerHTML = wishlist.map((offering) => renderOfferingCard(offering)).join("");
+    elements.bookingList.innerHTML = bookings.map((booking) => {
+      const statusClass = booking.status === "pending" ? "pending"
+        : booking.status === "confirmed" ? "confirmed" : "cancelled";
+      const statusLabel = ({ pending: "Awaiting host", confirmed: "Confirmed", rejected: "Declined", cancelled: "Cancelled" })[booking.status] || "Booking update";
+      const reference = bookingReference(booking);
+      return `<article class="booking-card${statusClass === "cancelled" ? " cancelled" : ""}">
+        <div class="booking-photo-wrap"><img class="booking-photo" src="${photoUrl(booking.image, 420)}" alt="${escapeHtml(booking.offeringName)}"><span class="booking-category booking-status status-${statusClass}" role="status">${escapeHtml(statusLabel)}</span></div>
         <div class="booking-detail">
-          <p class="booking-location">${escapeHtml(booking.location || booking.category || "A Gather stay")}</p>
           <h3>${escapeHtml(booking.offeringName)}</h3>
-          <p class="booking-date-line"><strong>${escapeHtml(stayDates(booking.checkin, booking.checkout))}</strong><span class="detail-separator">·</span>${Number(booking.nights)} ${Number(booking.nights) === 1 ? "night" : "nights"}<span class="detail-separator">·</span>${Number(booking.guests)} ${Number(booking.guests) === 1 ? "guest" : "guests"}</p>
-          <p class="booking-contact">Request ID <span>${escapeHtml(booking.id)}</span></p>
+          <p class="booking-date-line"><strong>${escapeHtml(stayDates(booking.checkin, booking.checkout))}</strong><span class="detail-separator">·</span>${Number(booking.guests)} ${Number(booking.guests) === 1 ? "guest" : "guests"}</p>
+          <p class="booking-contact">Ref: <span>${escapeHtml(reference)}</span></p>
         </div>
-        <div class="booking-actions"><span class="booking-total-label">Estimated total</span><strong>${money(booking.total)}</strong>${booking.status !== "cancelled" ? `<button type="button" class="button button-outline" data-cancel-booking="${escapeHtml(booking.id)}">Cancel request</button>` : `<span class="cancelled-label">Cancelled</span>`}</div>
-      </article>`).join("");
+        <div class="booking-actions"><span class="booking-total-label">${booking.propertyId ? "Estimated total" : "Indicative total"}</span><strong>${money(booking.totalPrice || booking.total)}</strong><button type="button" class="button button-outline" data-view-voucher="${escapeHtml(booking.id)}" aria-label="View voucher for ${escapeHtml(booking.offeringName)}">View voucher</button>${["pending", "confirmed"].includes(booking.status) && !completed(booking) ? `<button type="button" class="button button-outline" data-cancel-booking="${escapeHtml(booking.id)}" aria-label="Cancel booking for ${escapeHtml(booking.offeringName)}">Cancel</button>` : ""}</div>
+      </article>`;
+    }).join("");
+    $$("[data-booking-filter]").forEach((button) => {
+      button.classList.toggle("selected", button.dataset.bookingFilter === bookingFilter);
+      button.setAttribute("aria-selected", String(button.dataset.bookingFilter === bookingFilter));
+    });
+  }
+
+  function renderPropertyTable(offerings, isAdmin) {
+    const query = adminPropertySearch.toLowerCase();
+    const filtered = offerings.filter((offering) => {
+      const matchesQuery = !query ||
+        `${offering.name} ${offering.location} ${offering.category} ${offering.property && offering.property.type || ""}`
+          .toLowerCase().includes(query);
+      return matchesQuery && (adminPropertyType === "all" || stayTypeGroup(offering) === adminPropertyType);
+    });
+    const pageSize = isAdmin ? 6 : Math.max(filtered.length, 1);
+    const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+    adminPropertyPage = Math.min(Math.max(1, adminPropertyPage), pageCount);
+    const pageItems = filtered.slice((adminPropertyPage - 1) * pageSize, adminPropertyPage * pageSize);
+    elements.manageOfferings.innerHTML = pageItems.length ? `<table class="properties-table"><thead><tr><th>Property</th><th>Type</th><th>Room inventory &amp; rates</th><th>Actions</th></tr></thead><tbody>${pageItems.map((offering) => {
+      const property = offering.property;
+      const rooms = property && property.rooms || [];
+      const inventory = rooms.length
+        ? `<span class="property-inventory-summary"><strong>${rooms.length} room type${rooms.length === 1 ? "" : "s"}</strong><small>From ${money(Math.min(...rooms.map((room) => Number(room.price_per_night_php))))} / night</small></span>`
+        : `<span class="property-inventory-empty">${property ? "No room types yet" : "Room inventory not set up"}</span>`;
+      const actions = `<button type="button" class="button button-outline" data-manage-rooms="${escapeHtml(property && property.id || "")}" data-offering-id="${escapeHtml(offering.id)}">Manage Rooms</button>${property
+        ? `<button type="button" class="button button-outline" data-edit-hotel="${escapeHtml(property.id)}">Edit</button><button type="button" class="button button-outline delete-button" data-delete-property="${escapeHtml(property.id)}">Delete</button>`
+        : `<button type="button" class="button button-outline" data-edit-offering="${escapeHtml(offering.id)}">Edit</button><button type="button" class="button button-outline delete-button" data-delete-offering="${escapeHtml(offering.id)}">Delete</button>`}`;
+      return `<tr><td><div class="property-table-name"><img src="${photoUrl(offering.image, 180)}" alt="" loading="lazy"><span><strong>${escapeHtml(offering.name)}</strong><small>${escapeHtml(offering.location)}</small></span></div></td><td>${escapeHtml(property ? property.type : offering.category)}${property && property.isSample ? `<small class="property-sample-label">Sample data</small>` : ""}</td><td class="property-inventory-cell">${inventory}</td><td><div class="property-table-actions">${actions}</div></td></tr>`;
+    }).join("")}</tbody></table>` : `<div class="manage-empty"><p>${offerings.length ? "No listings match those filters." : "No properties are available to manage yet."}</p></div>`;
+    const start = filtered.length ? (adminPropertyPage - 1) * pageSize + 1 : 0;
+    const end = Math.min(adminPropertyPage * pageSize, filtered.length);
+    $("#admin-property-count").textContent = `${start}–${end} of ${filtered.length} listings`;
+    $("#admin-property-page-label").textContent = `Page ${adminPropertyPage} of ${pageCount}`;
+    $("#admin-property-previous").disabled = adminPropertyPage <= 1;
+    $("#admin-property-next").disabled = adminPropertyPage >= pageCount;
+    $("#admin-property-pagination").hidden = !isAdmin || pageCount <= 1;
   }
 
   function renderManager() {
@@ -1066,31 +1962,298 @@
     $("#manage-intro-copy").textContent = isAdmin
       ? "Edit every listing and booking detail across Gather."
       : "Manage your space, set your availability, welcome someone new.";
-    $("#manage-add-label").textContent = isAdmin ? "Add listing" : "Add your place";
-    $("#manage-panel-label").textContent = isAdmin ? "ALL GATHER LISTINGS" : "YOUR LITTLE CORNER OF GATHER";
-    $("#manage-panel-title").textContent = isAdmin ? "All listings" : "Places you host";
-    $("#manage-note").hidden = isAdmin;
+    $("#manage-add-label").textContent = "Add your place";
+    $("#add-offering-button").hidden = isAdmin;
+    $("#add-offering-inline").hidden = !isAdmin;
+    $("#manage-panel-label").textContent = isAdmin ? "GATHER PROPERTY INVENTORY" : "YOUR LITTLE CORNER OF GATHER";
+    $("#manage-panel-title").textContent = isAdmin ? "All listings" : "Your listings";
+    $("#admin-property-tools").hidden = !isAdmin;
+    $("#admin-kpi-strip").hidden = !isAdmin;
+    $("#admin-primary-tabs").hidden = !isAdmin;
+    $("#admin-booking-tools").hidden = !isAdmin;
+    $("#admin-properties-panel").hidden = Boolean(isAdmin) && adminActiveTab !== "properties";
+    $("#admin-bookings-panel").hidden = Boolean(isAdmin) && adminActiveTab !== "bookings";
     $("#host-reservations-title").innerHTML = isAdmin ? "Booking <em>management.</em>" : "Booking <em>requests.</em>";
     $("#host-reservations-kicker").textContent = isAdmin ? "ALL GATHER BOOKING RECORDS" : "GUEST INTEREST IN YOUR PLACES";
     $("#host-request-note").textContent = isAdmin
-      ? "Edit listing, guest, date, rate, and booking-status details. Changes are saved to the shared Gather database."
-      : "Requests are not sent to guests or confirmed in Gather. Contact them directly to verify dates, rates, and terms.";
-    $("#offering-count").textContent = `${offerings.length} ${offerings.length === 1 ? "place" : "places"}`;
-    $("#booking-count").textContent = String(currentUser
-      ? state.bookings.filter((booking) => booking.accountId === currentUser.id && booking.status !== "cancelled").length
-      : 0);
-    elements.manageOfferings.innerHTML = offerings.length ? offerings.map((offering) => `
-      <article class="managed-offering"><img src="${photoUrl(offering.image, 220)}" alt="" class="managed-photo"><div class="managed-info"><span class="managed-category">${escapeHtml(offering.category)}</span><h3>${escapeHtml(offering.name)}</h3><p>${escapeHtml(offering.location)}</p><p class="managed-hours">${money(offering.price)} / night <span>·</span> Up to ${Number(offering.guests)} guests <span>·</span> ${Number(offering.minimumNights || 1)}-night minimum</p></div><div class="managed-actions"><button type="button" class="icon-button" data-edit-offering="${escapeHtml(offering.id)}" aria-label="Edit ${escapeHtml(offering.name)}">✎</button><button type="button" class="icon-button delete-button" data-delete-offering="${escapeHtml(offering.id)}" aria-label="Remove ${escapeHtml(offering.name)}">×</button></div></article>
-    `).join("") : `<div class="manage-empty"><p>No stays yet. Add a place and welcome your first guests.</p></div>`;
+      ? "Review, confirm, or manage guest reservations. Confirming rechecks live room availability and sends the guest an automated booking status email."
+      : "Accept or decline pending requests for your listings. Contact guests directly to verify availability, rates, and terms.";
+    $("#offering-count").textContent = `${offerings.length} ${offerings.length === 1 ? "property" : "properties"}`;
+    if (isAdmin) {
+      const pendingCount = state.bookings.filter((booking) => booking.status === "pending").length;
+      $("#admin-kpi-properties").textContent = String(state.offerings.length);
+      $("#admin-kpi-bookings").textContent = String(state.bookings.length);
+      $("#admin-kpi-revenue").textContent = money(state.bookings
+        .filter((booking) => booking.status === "confirmed")
+        .reduce((sum, booking) => sum + Number(booking.totalPrice || booking.total || 0), 0));
+      $("#admin-kpi-pending").textContent = String(pendingCount);
+      $("#admin-tab-booking-count").textContent = String(pendingCount);
+      $("#admin-tab-property-count").textContent = String(state.offerings.length);
+      $$("[data-admin-tab]").forEach((button) => {
+        const selected = button.dataset.adminTab === adminActiveTab;
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-selected", String(selected));
+      });
+    }
+    $("#admin-property-search").value = adminPropertySearch;
+    $("#admin-property-type").value = adminPropertyType;
+    renderPropertyTable(offerings, Boolean(isAdmin));
+    $("#admin-booking-search").value = adminBookingSearch;
+    $$("[data-admin-booking-filter]").forEach((button) => {
+      const selected = button.dataset.adminBookingFilter === adminBookingFilter;
+      button.classList.toggle("selected", selected);
+      button.setAttribute("aria-selected", String(selected));
+    });
+    renderManagerBookings(offerings, isAdmin);
+  }
+
+  function renderManagerBookings(offerings, isAdmin) {
     const hostIds = new Set(offerings.map((offering) => offering.id));
-    const incoming = currentUser
+    let incoming = currentUser
       ? (isAdmin ? state.bookings : state.bookings.filter((booking) => hostIds.has(booking.offeringId))).sort((a, b) => a.checkin.localeCompare(b.checkin))
       : [];
+    if (isAdmin && adminBookingFilter !== "all") {
+      incoming = incoming.filter((booking) => adminBookingFilter === "cancelled"
+        ? ["cancelled", "rejected"].includes(booking.status)
+        : booking.status === adminBookingFilter);
+    }
+    if (isAdmin && adminBookingSearch) {
+      const query = adminBookingSearch.toUpperCase();
+      incoming = incoming.filter((booking) =>
+        `${booking.name || ""} ${booking.email || ""} ${bookingReference(booking)}`.toUpperCase().includes(query)
+      );
+    }
     $("#host-booking-empty").textContent = isAdmin ? "No booking records yet." : "New booking requests for your places will show up here.";
     $("#host-booking-empty").classList.toggle("hidden", incoming.length > 0);
-    $("#host-booking-list").innerHTML = incoming.map((booking) => `
-      <article class="host-booking"><div><span class="booking-category">${escapeHtml(booking.status === "pending" ? "Pending request" : booking.status)} · ${Number(booking.guests)} ${Number(booking.guests) === 1 ? "guest" : "guests"}</span><h3>${escapeHtml(booking.offeringName)}</h3><p>${escapeHtml(stayDates(booking.checkin, booking.checkout))} · ${Number(booking.nights)} ${Number(booking.nights) === 1 ? "night" : "nights"}</p><p>Guest: ${escapeHtml(booking.name)}${booking.email ? ` · ${escapeHtml(booking.email)}` : ""}</p></div><strong>${money(booking.total)}</strong>${isAdmin ? `<button type="button" class="button button-outline booking-admin-edit" data-edit-booking="${escapeHtml(booking.id)}">Edit details</button>` : ""}</article>
-    `).join("");
+    $("#host-booking-list").innerHTML = incoming.map((booking) => {
+      const status = ["cancelled", "rejected"].includes(booking.status) ? "cancelled" : booking.status;
+      const statusLabel = ({ pending: "Pending", confirmed: "Confirmed", rejected: "Declined", cancelled: "Cancelled" })[booking.status] || booking.status;
+        const adminActions = isAdmin
+          ? `${booking.status === "pending" ? `<button type="button" class="button button-dark" data-booking-decision="confirmed" data-booking-id="${escapeHtml(booking.id)}">Confirm</button><button type="button" class="button button-outline" data-booking-decision="rejected" data-booking-id="${escapeHtml(booking.id)}">Decline</button>` : ""}<button type="button" class="button button-outline" data-view-voucher="${escapeHtml(booking.id)}">View Voucher</button>${booking.status === "confirmed" ? `<button type="button" class="button button-outline" data-admin-booking-status="cancelled" data-booking-id="${escapeHtml(booking.id)}">Cancel</button>` : ""}<button type="button" class="button button-outline booking-admin-edit" data-edit-booking="${escapeHtml(booking.id)}">Edit details</button>`
+        : booking.status === "pending"
+          ? `<button type="button" class="button button-dark" data-booking-decision="confirmed" data-booking-id="${escapeHtml(booking.id)}">Accept</button><button type="button" class="button button-outline" data-booking-decision="rejected" data-booking-id="${escapeHtml(booking.id)}">Decline</button>`
+          : "";
+      return `<article class="host-booking">
+        <div class="host-booking-main"><span class="booking-status status-${status}">${escapeHtml(statusLabel)} · ${Number(booking.guests)} ${Number(booking.guests) === 1 ? "guest" : "guests"}</span><h3>${escapeHtml(booking.offeringName)}</h3><p>${escapeHtml(stayDates(booking.checkin, booking.checkout))} · ${Number(booking.nights)} ${Number(booking.nights) === 1 ? "night" : "nights"}</p><p>Guest: ${escapeHtml(booking.name)}${booking.email ? ` · ${escapeHtml(booking.email)}` : ""}</p><p>Reference: <strong>${escapeHtml(bookingReference(booking))}</strong></p></div>
+        <div class="host-booking-actions"><strong class="host-booking-total">${money(booking.totalPrice || booking.total)}</strong><div class="booking-decision-actions">${adminActions}</div></div>
+      </article>`;
+    }).join("");
+  }
+
+  function openHotelPropertyForm(property, setupOffering) {
+    const editing = Boolean(property);
+    const value = property || (setupOffering ? propertyDraftFromOffering(setupOffering) : {});
+    elements.modal.classList.remove("auth-backdrop", "auth-modal");
+    elements.modalContent.innerHTML = `<div class="modal-heading"><span class="modal-kicker">${currentUser && currentUser.role === "admin" ? "GATHER ADMIN · PROPERTY INVENTORY" : "HOST DASHBOARD · PROPERTY DETAILS"}</span><h2 id="modal-title">${editing ? "Edit" : setupOffering ? "Set up inventory for" : "Add a"} <em>${setupOffering ? `${escapeHtml(setupOffering.name)}.` : "stay."}</em></h2><p>${setupOffering ? "This connects room inventory to the existing Gather listing; it will not create a duplicate. Add accurate address, photo, and room details." : "Only add details you are authorized to publish. New properties need at least one room before they can accept a request."}</p></div>
+      <form class="offering-form" id="hotel-property-form" data-property-id="${escapeHtml(value.id || "")}" data-legacy-offering-id="${escapeHtml(setupOffering && setupOffering.id || value.legacyOfferingId || "")}">
+        <div class="form-grid"><label>Property name<input name="name" value="${escapeHtml(value.name || "")}" minlength="2" maxlength="120" required></label><label>Stay type<select name="propertyType" required>${["Hotel","Beach Resort","Staycation Condo","Private Villa / Kubo","Boutique Inn"].map((item) => `<option${item === value.type ? " selected" : ""}>${item}</option>`).join("")}</select></label></div>
+        <div class="form-grid"><label>Region<input name="region" value="${escapeHtml(value.region || "")}" maxlength="80" required></label><label>Province<input name="province" value="${escapeHtml(value.province || "")}" maxlength="80" required></label><label>City / municipality<input name="city" value="${escapeHtml(value.city || "")}" maxlength="80" required></label><label>Barangay / street address<input name="address" value="${escapeHtml(value.address || "")}" maxlength="240" required></label></div>
+        <label>Description<textarea name="description" rows="3" maxlength="4000">${escapeHtml(value.description || "")}</textarea></label>
+        <div class="form-grid"><label>Latitude<input name="latitude" type="number" step="any" min="4" max="22" value="${value.latitude == null ? "" : Number(value.latitude)}"></label><label>Longitude<input name="longitude" type="number" step="any" min="115" max="128" value="${value.longitude == null ? "" : Number(value.longitude)}"></label><label>Star rating<input name="starRating" type="number" min="1" max="5" step="0.5" value="${value.starRating || ""}"></label></div>
+        <div class="form-grid"><label>Check-in time<input name="checkInTime" type="time" value="${escapeHtml(value.checkInTime || "15:00")}" required></label><label>Check-out time<input name="checkOutTime" type="time" value="${escapeHtml(value.checkOutTime || "11:00")}" required></label></div>
+        <label>Cancellation policy<textarea name="cancellationPolicy" rows="2" maxlength="1000">${escapeHtml(value.cancellationPolicy || "Contact the property for its cancellation terms.")}</textarea></label>
+        <label class="inline-checkbox"><input type="checkbox" name="freeCancellation"${value.freeCancellation ? " checked" : ""}> This rate includes free cancellation</label>
+        <fieldset><legend>Amenities</legend><div class="amenity-filters">${["Free Wi-Fi","Backup Generator","Beachfront","Swimming Pool","Free Breakfast","Air Conditioning","Pet-Friendly","Free Parking"].map((item) => `<label><input type="checkbox" name="amenities" value="${escapeHtml(item)}"${(value.amenities || []).includes(item) ? " checked" : ""}>${escapeHtml(item)}</label>`).join("")}</div></fieldset>
+        <fieldset><legend>Accepted payment selections</legend><div class="amenity-filters">${[["gcash","GCash"],["maya","Maya"],["card","Credit/debit card"],["pay_at_property","Pay at property"]].map(([key,label]) => `<label><input type="checkbox" name="paymentMethods" value="${key}"${(value.paymentMethods || ["gcash","maya","card","pay_at_property"]).includes(key) ? " checked" : ""}>${label}</label>`).join("")}</div></fieldset>
+        <label>Property photos (JPG, PNG, WebP · up to 5 MB each)<input name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
+        <p class="form-error hidden" id="hotel-property-error" role="alert"></p><div class="confirm-row"><span class="form-hint">Prices and payment choices are demo metadata. No real payment is processed.</span><button class="button button-primary" type="submit">Save property <span aria-hidden="true">→</span></button></div>
+      </form>`;
+    elements.modal.classList.remove("hidden");
+    elements.modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  function propertyDraftFromOffering(offering) {
+    const locationParts = String(offering.location || "").split(",").map((part) => part.trim());
+    const city = locationParts[0] || "";
+    const province = locationParts[1] || "";
+    const regions = {
+    Aklan: "Western Visayas", Palawan: "MIMAROPA", Cebu: "Central Visayas",
+    Bohol: "Central Visayas", Benguet: "Cordillera Administrative Region",
+    Cavite: "CALABARZON", Quezon: "CALABARZON", "Surigao del Norte": "Caraga",
+    "Ilocos Sur": "Ilocos Region", "Metro Manila": "National Capital Region",
+    Makati: "National Capital Region", Manila: "National Capital Region",
+    Taguig: "National Capital Region"
+    };
+    const category = String(offering.category || "").toLowerCase();
+    const type = category.includes("beach") || category.includes("island")
+    ? "Beach Resort"
+    : category.includes("villa") || category.includes("cabin")
+      ? "Private Villa / Kubo"
+      : category.includes("boutique") || category.includes("heritage")
+        ? "Boutique Inn"
+        : category.includes("condo") || category.includes("apartment")
+          ? "Staycation Condo"
+          : "Hotel";
+    return {
+    name: offering.name,
+    type,
+    region: regions[province] || regions[city] || "",
+    province,
+    city,
+    address: "",
+    description: offering.description || "",
+    latitude: offering.latitude,
+    longitude: offering.longitude,
+    starRating: offering.starRating,
+    images: offering.image ? [offering.image] : [],
+    amenities: [],
+    paymentMethods: ["gcash", "maya", "card", "pay_at_property"],
+    legacyOfferingId: offering.id
+    };
+  }
+
+  function openHotelInventoryManager(propertyId, offeringId) {
+    if (!currentUser) return;
+    const offering = state.offerings.find((item) => item.id === offeringId || (propertyId && item.propertyId === propertyId));
+    if (!offering) return;
+    const property = offering.property;
+    if (!property) {
+      if (!hotelSchemaAvailable) {
+        showToast("Room inventory needs the Supabase hotel schema migration before it can be set up.");
+        return;
+      }
+      openHotelPropertyForm(null, offering);
+      return;
+    }
+    if (currentUser.role !== "admin" && property.hostId !== currentUser.id) {
+      showToast("You do not have permission to manage this room inventory.");
+      return;
+    }
+    const rooms = property.rooms || [];
+    elements.modal.classList.remove("auth-backdrop", "auth-modal");
+    elements.modalContent.innerHTML = `<div class="modal-heading"><span class="modal-kicker">PROPERTY INVENTORY · ${escapeHtml(offering.name)}</span><h2 id="modal-title">Manage <em>rooms.</em></h2><p>Rates are in Philippine pesos. Inventory is checked against overlapping reservations.</p></div><div class="hotel-inventory-manager">${rooms.length ? rooms.map((room) => `<article class="inventory-room-row"><div><strong>${escapeHtml(room.name)}</strong><small>${escapeHtml(room.bed_type || "Bed type not set")} · Up to ${Number(room.max_adults) + Number(room.max_children)} guests · ${Number(room.total_inventory)} in inventory</small><small>${money(room.price_per_night_php)} / night${room.original_price_php ? ` · ${money(room.original_price_php)} before discount` : ""}</small></div><button type="button" class="button button-outline" data-edit-room="${escapeHtml(room.id)}" data-property-id="${escapeHtml(property.id)}">Edit room</button></article>`).join("") : `<p class="inventory-empty">No room types have been added to this property yet.</p>`}<div class="properties-panel-actions"><button type="button" class="button button-outline" data-close-modal>Close</button><button type="button" class="button button-primary" data-add-room="${escapeHtml(property.id)}">Add room type</button></div></div>`;
+    elements.modal.classList.remove("hidden");
+    elements.modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  function openHotelRoomForm(propertyId, room) {
+    const offering = state.offerings.find((item) => item.propertyId === propertyId);
+    if (!offering || !offering.property) return;
+    elements.modal.classList.remove("auth-backdrop", "auth-modal");
+    elements.modalContent.innerHTML = `<div class="modal-heading"><span class="modal-kicker">HOST DASHBOARD · ROOM INVENTORY</span><h2 id="modal-title">${room ? "Update" : "Add"} a <em>room.</em></h2><p>${escapeHtml(offering.name)}</p></div><form class="offering-form" id="hotel-room-form" data-room-id="${escapeHtml(room && room.id || "")}" data-property-id="${escapeHtml(propertyId)}">
+      <label>Room name<input name="name" value="${escapeHtml(room && room.name || "")}" minlength="2" maxlength="120" required></label><label>Description<textarea name="description" rows="2" maxlength="2000">${escapeHtml(room && room.description || "")}</textarea></label>
+      <div class="form-grid"><label>Nightly rate (PHP)<input name="price" type="number" min="500" max="2000000" step="100" value="${Number(room && room.price_per_night_php || 5000)}" required></label><label>Original nightly rate (optional)<input name="originalPrice" type="number" min="${Number(room && room.price_per_night_php || 5000)}" max="2000000" step="100" value="${room && room.original_price_php || ""}" placeholder="Shown as a discount only when higher"></label><label>Total inventory<input name="inventory" type="number" min="1" max="1000" value="${Number(room && room.total_inventory || 1)}" required></label></div>
+      <div class="form-grid"><label>Max adults<input name="adults" type="number" min="1" max="20" value="${Number(room && room.max_adults || 2)}" required></label><label>Max children<input name="children" type="number" min="0" max="20" value="${Number(room && room.max_children || 0)}" required></label></div>
+      <label>Bed type<input name="bedType" value="${escapeHtml(room && room.bed_type || "Double bed")}" maxlength="80"></label><label>Room amenities (comma separated)<input name="amenities" value="${escapeHtml((room && room.amenities || []).join(", "))}" maxlength="300"></label>
+      <label>Room photos (JPG, PNG, WebP · up to 5 MB each)<input name="roomImages" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
+      <p class="form-error hidden" id="hotel-room-error" role="alert"></p><div class="confirm-row"><span class="form-hint">Inventory applies per room type and date range.</span><button class="button button-primary" type="submit">Save room</button></div>
+    </form>`;
+    elements.modal.classList.remove("hidden");
+    elements.modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  async function saveHotelPropertyForm(form) {
+    const data = new FormData(form);
+    const error = $("#hotel-property-error");
+    const submit = $('button[type="submit"]', form);
+    error.classList.add("hidden");
+    const id = form.dataset.propertyId || window.crypto.randomUUID();
+    const oldOffering = state.offerings.find((item) => item.propertyId === id);
+    const oldProperty = oldOffering && oldOffering.property;
+    const selectedMethods = data.getAll("paymentMethods").map(String);
+    if (!selectedMethods.length) {
+      error.textContent = "Select at least one payment option.";
+      error.classList.remove("hidden");
+      return;
+    }
+    const latText = String(data.get("latitude") || "");
+    const lngText = String(data.get("longitude") || "");
+    if (Boolean(latText) !== Boolean(lngText)) {
+      error.textContent = "Enter both map coordinates, or leave both blank.";
+      error.classList.remove("hidden");
+      return;
+    }
+    const linkedOffering = state.offerings.find((item) => item.id === form.dataset.legacyOfferingId);
+    const images = oldProperty ? [...oldProperty.images] : linkedOffering && linkedOffering.image ? [linkedOffering.image] : [];
+    const newFiles = Array.from(form.elements.images.files || []);
+    const roomPhotos = oldProperty ? oldProperty.rooms.flatMap((room) => room.images || []) : [];
+    if (new Set(images.concat(roomPhotos)).size + newFiles.length < 5) {
+      error.textContent = "Add at least five property or room photos before saving this stay.";
+      error.classList.remove("hidden");
+      return;
+    }
+    submit.disabled = true;
+    try {
+      for (const file of newFiles) {
+        const uploaded = await GatherData.uploadPropertyImage(file, currentUser.id, id);
+        images.push(uploaded.url);
+      }
+      const property = await GatherData.saveProperty({
+        id,
+        host_id: oldProperty ? oldProperty.hostId : linkedOffering && linkedOffering.ownerId || currentUser.id,
+        legacy_offering_id: form.dataset.legacyOfferingId || null,
+        name: String(data.get("name")).trim(),
+        slug: oldProperty ? oldProperty.slug : `${String(data.get("name")).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}-${id.slice(0, 8)}`,
+        description: String(data.get("description") || "").trim(),
+        region: String(data.get("region")).trim(), province: String(data.get("province")).trim(),
+        city: String(data.get("city")).trim(), barangay_address: String(data.get("address")).trim(),
+        latitude: latText ? Number(latText) : null, longitude: lngText ? Number(lngText) : null,
+        star_rating: data.get("starRating") ? Number(data.get("starRating")) : null,
+        property_type: String(data.get("propertyType")),
+        amenities: data.getAll("amenities").map(String), payment_methods: selectedMethods, images,
+        check_in_time: String(data.get("checkInTime")), check_out_time: String(data.get("checkOutTime")),
+        cancellation_policy: String(data.get("cancellationPolicy") || "").trim(),
+        free_cancellation: data.get("freeCancellation") === "on",
+        is_active: true, is_sample: oldProperty ? oldProperty.isSample : false
+      });
+      closeModal();
+      await refreshSharedData();
+      if (oldProperty) showToast("Property details saved.");
+      else {
+        openHotelInventoryManager(property.id, form.dataset.legacyOfferingId);
+        showToast("Property inventory is set up. Add room types and rates to make it bookable.");
+      }
+    } catch (caught) {
+      error.textContent = caught.message;
+      error.classList.remove("hidden");
+    } finally {
+      if (!elements.modal.classList.contains("hidden")) submit.disabled = false;
+    }
+  }
+
+  async function saveHotelRoomForm(form) {
+    const data = new FormData(form);
+    const error = $("#hotel-room-error");
+    const submit = $('button[type="submit"]', form);
+    const roomId = form.dataset.roomId || window.crypto.randomUUID();
+    const offering = state.offerings.find((item) => item.propertyId === form.dataset.propertyId);
+    const oldRoom = offering && offering.property.rooms.find((room) => room.id === roomId);
+    const nightlyRate = Number(data.get("price"));
+    const originalPrice = String(data.get("originalPrice") || "").trim();
+    error.classList.add("hidden");
+    if (originalPrice && Number(originalPrice) < nightlyRate) {
+      error.textContent = "The original rate must be equal to or higher than the nightly rate.";
+      error.classList.remove("hidden");
+      return;
+    }
+    submit.disabled = true;
+    try {
+      const images = oldRoom ? [...(oldRoom.images || [])] : [];
+      for (const file of Array.from(form.elements.roomImages.files || [])) {
+        const uploaded = await GatherData.uploadPropertyImage(file, currentUser.id, form.dataset.propertyId);
+        images.push(uploaded.url);
+      }
+      await GatherData.saveRoom({
+        id: roomId, property_id: form.dataset.propertyId, name: String(data.get("name")).trim(),
+        description: String(data.get("description") || "").trim(),
+        price_per_night_php: nightlyRate, original_price_php: originalPrice ? Number(originalPrice) : null, max_adults: Number(data.get("adults")),
+        max_children: Number(data.get("children")), total_inventory: Number(data.get("inventory")),
+        bed_type: String(data.get("bedType") || "").trim(),
+        amenities: String(data.get("amenities") || "").split(",").map((item) => item.trim()).filter(Boolean),
+        images, is_active: true
+      });
+      closeModal();
+      await refreshSharedData();
+      showToast("Room details and inventory saved.");
+    } catch (caught) {
+      error.textContent = caught.message;
+      error.classList.remove("hidden");
+    } finally {
+      if (!elements.modal.classList.contains("hidden")) submit.disabled = false;
+    }
   }
 
   function openAdminBookingForm(bookingId) {
@@ -1106,7 +2269,7 @@
         <label>Stay<select name="offeringId" required>${options}</select></label>
         <div class="form-grid"><label>Check in<input name="checkin" type="date" value="${escapeHtml(booking.checkin)}" required></label><label>Check out<input name="checkout" type="date" value="${escapeHtml(booking.checkout)}" required></label></div>
         <div class="form-grid"><label>Guests<input name="guests" type="number" min="1" max="20" value="${Number(booking.guests)}" required></label><label>Price per night (PHP)<input name="price" type="number" min="100" max="999999" step="100" value="${Number(booking.price)}" required></label></div>
-        <label>Booking status<select name="status"><option value="pending"${booking.status === "pending" ? " selected" : ""}>Pending</option><option value="confirmed"${booking.status === "confirmed" ? " selected" : ""}>Confirmed</option><option value="cancelled"${booking.status === "cancelled" ? " selected" : ""}>Cancelled</option></select></label>
+        <label>Booking status<select name="status"><option value="pending"${booking.status === "pending" ? " selected" : ""}>Pending</option><option value="confirmed"${booking.status === "confirmed" ? " selected" : ""}>Confirmed</option><option value="rejected"${booking.status === "rejected" ? " selected" : ""}>Declined</option><option value="cancelled"${booking.status === "cancelled" ? " selected" : ""}>Cancelled</option></select></label>
         <div class="form-grid"><label>Guest name<input name="guestName" value="${escapeHtml(booking.name)}" maxlength="80" required></label><label>Guest email<input name="guestEmail" type="email" value="${escapeHtml(booking.email || "")}" maxlength="254"></label></div>
         <label>Guest notes<textarea name="notes" rows="3" maxlength="400">${escapeHtml(booking.notes || "")}</textarea></label>
         <p class="form-error hidden" id="form-error" role="alert"></p>
@@ -1160,6 +2323,7 @@
     submit.disabled = true;
     error.classList.add("hidden");
     try {
+      const previous = state.bookings.find((item) => item.id === updated.bookingId);
       const confirmed = await requestConfirmation({
         title: "Save booking changes?",
         message: `Update the booking for ${updated.guestName} at ${offering.name}? The stay total will be recalculated from the dates and nightly rate.`,
@@ -1176,6 +2340,9 @@
         showToast(`Booking saved, but refresh failed: ${refreshError.message}`);
       });
       showToast("Booking details updated.");
+      if (previous && previous.status !== saved.status && ["confirmed", "rejected", "cancelled"].includes(saved.status)) {
+        sendGuestBookingEmail(saved.id, saved.status);
+      }
     } catch (caught) {
       error.textContent = caught.message;
       error.classList.remove("hidden");
@@ -1191,6 +2358,13 @@
   function openBookingModal(offeringId) {
     const offering = state.offerings.find((item) => item.id === offeringId);
     if (!offering) return;
+    if (offering.property) {
+      const roomId = pendingHotelRoomId || (offering.property.rooms[0] && offering.property.rooms[0].id);
+      pendingHotelRoomId = null;
+      if (roomId) openHotelCheckout(offeringId, roomId);
+      else showToast("This property has no active room inventory yet.");
+      return;
+    }
     const chatPreferences = window.GatherChatBookingPreferences;
     if (chatPreferences) {
       if (chatPreferences.dates && Booking.parseDate(chatPreferences.dates.checkin) &&
@@ -1216,25 +2390,48 @@
     activeOfferingId = offeringId;
     const checkin = searchCheckin;
     const checkout = searchCheckout;
+    const paymentMethods = ["gcash", "maya", "card", "pay_at_property"];
+    const paymentLabels = {
+      gcash: "GCash", maya: "Maya", card: "Card", pay_at_property: "Pay at Property"
+    };
+    const initialPaymentMethod = paymentMethods.includes("pay_at_property") ? "pay_at_property" : paymentMethods[0];
+    const guestName = currentUser.name || "Gather guest";
+    const nights = Booking.getNights(checkin, checkout);
+    const initialTotal = Number(offering.price) * nights;
     elements.modalContent.innerHTML = `
-    <div class="modal-property"><img class="modal-photo" src="${photoUrl(offering.image, 1000)}" alt="${escapeHtml(offeringPhotoAlt(offering))}"><span class="modal-kicker">${escapeHtml(offering.badge || offering.category)}${Number(offering.reviews) > 0 ? ` · ${Number(offering.rating).toFixed(1)} ★` : ""}</span><h2 id="modal-title">${escapeHtml(offering.name)}</h2><p class="modal-location">${escapeHtml(offering.location)} · Up to ${Number(offering.guests)} guests</p><p class="modal-description">${escapeHtml(offering.description)}</p><div class="modal-amenities">${(offering.amenities || []).map((amenity) => `<span>${escapeHtml(amenity)}</span>`).join("")}</div></div>
-      <form class="booking-form" id="booking-form"><div class="picker-heading"><div><span class="step-number">01</span><strong>Choose your dates</strong></div><span>Make it a little escape</span></div>${dateInputsMarkup(checkin, checkout, "booking")}
-        <label class="guest-input">Guests<select name="guests">${Array.from({ length: Number(offering.guests) }, (_, index) => index + 1).map((guests) => `<option value="${guests}"${guests === Math.min(searchGuests, Number(offering.guests)) ? " selected" : ""}>${guests} ${guests === 1 ? "guest" : "guests"}</option>`).join("")}</select></label>
-        <div class="picker-heading details-heading"><div><span class="step-number">02</span><strong>Your details</strong></div><span>Almost there</span></div>
-        <div class="signed-in-details"><span class="profile-dot">${escapeHtml(currentUser.name.charAt(0).toUpperCase())}</span><div><strong>${escapeHtml(currentUser.name)}</strong><span>${escapeHtml(currentUser.email)}</span></div><small>Booking request as a Gather guest</small></div>
-        <label class="notes-label">A note for your host <span>Optional</span><textarea name="notes" rows="2" maxlength="400" placeholder="Anything you’d like them to know?"></textarea></label>
-        <p class="booking-email-disclosure">Your request is saved in Gather, not sent to the property. Rates and availability are indicative; contact the property directly to confirm. No payment is collected here.</p>
-        <div class="confirm-row"><div><strong id="booking-total">${money(offering.price * Booking.getNights(checkin, checkout))}</strong><span> · ${money(offering.price)} per night</span><small id="booking-nights">${Booking.getNights(checkin, checkout)} nights · estimated total</small></div><button class="button button-dark" type="submit">Request to book <span aria-hidden="true">→</span></button></div><p class="form-error hidden" id="form-error" role="alert"></p>
+      <div class="checkout-compact-header"><div><span class="modal-kicker">BOOKING REQUEST</span><h2 id="modal-title">${escapeHtml(offering.name)}</h2><p id="booking-header-dates">${escapeHtml(stayDates(checkin, checkout))}</p></div><strong id="booking-header-total">${money(initialTotal)}</strong></div>
+      <form class="booking-form compact-booking-form" id="booking-form">
+        <div class="booking-stay-fields">${dateInputsMarkup(checkin, checkout, "booking")}<label>Guests<select name="guests">${Array.from({ length: Number(offering.guests) }, (_, index) => index + 1).map((count) => `<option value="${count}"${count === Math.min(searchGuests, Number(offering.guests)) ? " selected" : ""}>${count} ${count === 1 ? "guest" : "guests"}</option>`).join("")}</select></label></div>
+        <div class="booking-live-breakdown" id="booking-live-breakdown" aria-live="polite"><span>${money(offering.price)} × ${nights} ${nights === 1 ? "night" : "nights"}</span><strong>Total: ${money(initialTotal)}</strong></div>
+        <section class="checkout-form-section"><h3>Your details</h3>
+          <div class="signed-in-details"><span class="profile-dot">${escapeHtml(guestName.charAt(0).toUpperCase())}</span><div><strong>${escapeHtml(guestName)}</strong><span>${escapeHtml(currentUser.email || "")}</span></div><small>Booking as a Gather guest</small></div>
+          <label class="booking-mobile-label">Mobile number (+63)<input name="guestPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+639171234567" value="${escapeHtml(currentUser.phone || "")}" pattern="\\+639[0-9]{9}" required></label>
+        </section>
+        <section class="checkout-form-section"><h3>Payment &amp; promo</h3>
+          <div class="payment-method-grid compact-payment-grid">${paymentMethods.map((method) => `<label class="payment-choice"><input type="radio" name="paymentMethod" value="${method}"${method === initialPaymentMethod ? " checked" : ""} required><span>${paymentLabels[method]}</span></label>`).join("")}</div>
+          <label class="wallet-reference" id="booking-wallet-reference-label" hidden>Mock e-wallet reference<input name="paymentReference" type="text" minlength="4" maxlength="32" pattern="[A-Za-z0-9-]{4,32}" placeholder="Example: GC-123456" autocomplete="off"></label>
+          <details class="checkout-optional"><summary>+ Add promo code (e.g. PINAS10)</summary><label>Promo code<input name="promoCode" type="text" maxlength="30" autocomplete="off" placeholder="PINAS10 or STAYCATION500"></label><p class="form-error hidden" id="booking-promo-error" role="status"></p></details>
+          <details class="checkout-optional"><summary>+ Add a note for your host</summary><label>Note for your host<textarea name="notes" rows="2" maxlength="400" placeholder="Optional details for the property"></textarea></label></details>
+        </section>
+        <p class="booking-email-disclosure">Saved in Gather only—not sent to the property. Confirm stay details directly.</p>
+        <p class="form-error hidden" id="form-error" role="alert"></p>
       </form>`;
     elements.modal.classList.remove("hidden");
     elements.modal.setAttribute("aria-hidden", "false");
     document.body.classList.add("modal-open");
+    const modal = $(".modal", elements.modal);
+    modal.classList.add("checkout-modal");
+    const checkoutFooter = $("#modal-sticky-footer");
+    checkoutFooter.innerHTML = `<span>No payment is collected now.</span><button class="button button-dark" id="booking-confirm-button" type="submit" form="booking-form">Confirm Booking (${money(initialTotal)}) <span aria-hidden="true">→</span></button>`;
+    checkoutFooter.hidden = false;
     $("#booking-form").addEventListener("submit", submitBooking);
     $('select[name="guests"]', $("#booking-form")).addEventListener("change", (event) => {
       searchGuests = Number(event.currentTarget.value);
       searchAdults = Math.min(searchAdults, searchGuests);
       searchChildren = searchGuests - searchAdults;
       syncSearchForms();
+      replaceSearchParams();
+      updateBookingQuote(offering);
     });
     ["booking-checkin", "booking-checkout"].forEach((id) => {
       $(`#${id}`).addEventListener("change", (event) => {
@@ -1244,19 +2441,63 @@
           end.min = Booking.addDays(start.value, 1);
           if (end.value <= start.value) end.value = Booking.addDays(start.value, 1);
         }
-        const nights = Booking.getNights(start.value, end.value);
-        $("#booking-total").textContent = money(offering.price * nights);
-        $("#booking-nights").textContent = `${nights} ${nights === 1 ? "night" : "nights"}`;
+        updateBookingQuote(offering);
       });
     });
+    const bookingForm = $("#booking-form");
+    const bookingPaymentChange = () => {
+      const method = bookingForm.elements.paymentMethod.value;
+      const walletLabel = $("#booking-wallet-reference-label");
+      const walletInput = bookingForm.elements.paymentReference;
+      const needsReference = ["gcash", "maya"].includes(method);
+      walletLabel.hidden = !needsReference;
+      walletInput.required = needsReference;
+    };
+    bookingForm.addEventListener("change", (event) => {
+      if (event.target.name === "paymentMethod") bookingPaymentChange();
+      if (event.target.name === "promoCode") updateBookingQuote(offering);
+    });
+    bookingForm.elements.promoCode.addEventListener("input", () => updateBookingQuote(offering));
+    bookingPaymentChange();
+    updateBookingQuote(offering);
     $("[data-close-modal]").focus();
+  }
+
+  function updateBookingQuote(offering) {
+    const form = $("#booking-form");
+    if (!form) return;
+    const checkin = $("#booking-checkin").value;
+    const checkout = $("#booking-checkout").value;
+    const nights = Math.max(0, Booking.getNights(checkin, checkout));
+    const base = Number(offering.price) * nights;
+    let quote = { base, discount: 0, total: base, promoCode: "" };
+    let promoError = "";
+    const promoCode = String(form.elements.promoCode.value || "").trim();
+    if (promoCode) {
+      try {
+        quote = Booking.calculateHotelPrice({
+          nightlyRate: Number(offering.price), nights, rooms: 1, includeVat: false, promoCode, minimumRate: 1
+        });
+      } catch (error) {
+        promoError = error.message;
+      }
+    }
+    const promoErrorElement = $("#booking-promo-error");
+    promoErrorElement.textContent = promoError;
+    promoErrorElement.classList.toggle("hidden", !promoError);
+    if (promoError) promoErrorElement.closest("details").open = true;
+    const breakdown = $("#booking-live-breakdown");
+    breakdown.innerHTML = `<span>${money(offering.price)} × ${nights} ${nights === 1 ? "night" : "nights"}</span>${quote.discount ? `<span>Promo ${escapeHtml(quote.promoCode)} <strong>−${money(quote.discount)}</strong></span>` : ""}<strong>Total: ${money(quote.total)}</strong>`;
+    $("#booking-header-dates").textContent = stayDates(checkin, checkout);
+    $("#booking-header-total").textContent = money(quote.total);
+    $("#booking-confirm-button").innerHTML = `Confirm Booking (${money(quote.total)}) <span aria-hidden="true">→</span>`;
   }
 
   async function submitBooking(event) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     const error = $("#form-error");
-    const button = $('button[type="submit"]', event.currentTarget);
+    const button = $("#booking-confirm-button");
     const offering = state.offerings.find((item) => item.id === activeOfferingId);
     const checkin = $("#booking-checkin").value;
     const checkout = $("#booking-checkout").value;
@@ -1264,19 +2505,50 @@
     const guests = Number(formData.get("guests"));
     const occupancyNote = `Occupancy requested: ${occupancyDetails()}.`;
     const guestNote = String(formData.get("notes") || "").trim();
-    const confirmed = await requestConfirmation({
-      title: "Save this booking request?",
-      message: `Save a request for ${stayDates(checkin, checkout)} at ${offering ? offering.name : "this property"} for ${nights} ${nights === 1 ? "night" : "nights"} and ${guests} ${guests === 1 ? "guest" : "guests"} (${occupancyDetails()})? Estimated total: ${money(Number(offering && offering.price) * nights)}. This request is saved in Gather, not sent to the property. Contact the property directly to confirm availability and terms.`,
-      confirmLabel: "Save request"
-    });
-    if (!confirmed) return;
+    if (!offering) {
+      error.textContent = "This stay is no longer available.";
+      error.classList.remove("hidden");
+      return;
+    }
+    if (!Booking.isAvailable(offering, checkin, checkout, state.bookings.concat(state.unavailableDates), guests)) {
+      error.textContent = "This stay is unavailable for those dates or guest count. Update your selection and try again.";
+      error.classList.remove("hidden");
+      return;
+    }
+    let guestPhone;
+    let quote;
+    const paymentMethod = String(formData.get("paymentMethod") || "");
+    const paymentReference = String(formData.get("paymentReference") || "").trim();
+    try {
+      guestPhone = Booking.validatePhilippineMobile(formData.get("guestPhone"));
+      quote = Booking.calculateHotelPrice({
+        nightlyRate: Number(offering.price), nights, rooms: 1, includeVat: false, promoCode: formData.get("promoCode"), minimumRate: 1
+      });
+    } catch (caught) {
+      error.textContent = caught.message;
+      error.classList.remove("hidden");
+      return;
+    }
+    if (!["gcash", "maya", "card", "pay_at_property"].includes(paymentMethod)) {
+      error.textContent = "Choose a payment preference to continue.";
+      error.classList.remove("hidden");
+      return;
+    }
+    if (["gcash", "maya"].includes(paymentMethod) && !/^[A-Za-z0-9-]{4,32}$/.test(paymentReference)) {
+      error.textContent = "Enter a 4–32 character mock reference for your e-wallet selection.";
+      error.classList.remove("hidden");
+      return;
+    }
     button.disabled = true;
     let booking;
     try {
       booking = await GatherData.createBooking({
         offeringId: activeOfferingId, checkin: $("#booking-checkin").value,
         checkout: $("#booking-checkout").value, guests: formData.get("guests"),
-        notes: [occupancyNote, guestNote].filter(Boolean).join("\n")
+        notes: [occupancyNote, guestNote].filter(Boolean).join("\n"),
+        guestPhone, paymentMethod,
+        paymentReference: ["gcash", "maya"].includes(paymentMethod) ? paymentReference : "",
+        promoCode: quote.promoCode
       });
     } catch (caught) {
       error.textContent = caught.message;
@@ -1289,7 +2561,9 @@
   }
 
   function finishBooking(booking) {
-    state.bookings.push(booking);
+    const index = state.bookings.findIndex((item) => item.id === booking.id);
+    if (index >= 0) state.bookings[index] = booking;
+    else state.bookings.push(booking);
     navigate("bookings");
     refreshSharedData().catch((refreshError) => {
       console.error("Booking was saved, but shared data could not be refreshed.", refreshError);
@@ -1305,6 +2579,105 @@
         console.error("Could not send the booking email notification.", notificationError);
         showToast("Your request was saved, but its email notification could not be sent.");
       });
+    }
+    sendGuestBookingEmail(booking.id, "request_received");
+  }
+
+  async function sendGuestBookingEmail(bookingId, eventType) {
+    try {
+      const result = await GatherData.sendBookingUpdate(bookingId, eventType);
+      if (result.sent) showToast("A booking update email was sent to the guest.");
+    } catch (error) {
+      console.error("Could not send the guest booking update email.", error);
+      showToast("Booking saved, but guest email is not set up or could not be sent.");
+    }
+  }
+
+  async function decideBooking(bookingId, status) {
+    const booking = state.bookings.find((item) => item.id === bookingId);
+    if (!booking || booking.status !== "pending" || !["confirmed", "rejected"].includes(status)) return;
+    const accepted = status === "confirmed";
+    const confirmed = await requestConfirmation({
+      title: accepted ? "Accept this booking request?" : "Decline this booking request?",
+      message: `${accepted ? "Accept" : "Decline"} ${booking.name}’s request for ${booking.offeringName} on ${stayDates(booking.checkin, booking.checkout)}? ${accepted ? "The dates will be marked unavailable and the guest will see a clearly labelled demo-only GCash step." : "The guest will see that the request was declined."}`,
+      confirmLabel: accepted ? "Accept request" : "Decline request",
+      danger: !accepted
+    });
+    if (!confirmed) return;
+    try {
+      const saved = booking.propertyId
+        ? await GatherData.updatePropertyBookingStatus(booking.id, status)
+        : await GatherData.updateBookingStatus(booking.id, status);
+      const index = state.bookings.findIndex((item) => item.id === saved.id);
+      if (index >= 0) state.bookings[index] = saved;
+      renderAll();
+      refreshSharedData().catch((error) => {
+        console.error("Booking status was saved, but shared data could not be refreshed.", error);
+      });
+      showToast(accepted ? "Request accepted. The guest can see the demo payment step." : "Request declined.");
+      sendGuestBookingEmail(saved.id, status);
+    } catch (error) {
+      console.error("Could not update the booking request.", error);
+      showToast(`Could not update booking: ${error.message}`);
+    }
+  }
+
+  async function cancelAdminBooking(bookingId) {
+    const booking = state.bookings.find((item) => item.id === bookingId);
+    if (!booking || !currentUser || currentUser.role !== "admin" ||
+        !["pending", "confirmed"].includes(booking.status)) return;
+    const confirmed = await requestConfirmation({
+      title: "Cancel this booking?",
+      message: `Cancel ${booking.name}’s ${booking.offeringName} request? The dates will be released in Gather.`,
+      confirmLabel: "Cancel booking",
+      danger: true
+    });
+    if (!confirmed) return;
+    try {
+      const saved = booking.propertyId
+        ? await GatherData.updatePropertyBookingStatus(booking.id, "cancelled")
+        : await GatherData.updateBookingAdmin({
+          bookingId: booking.id, offeringId: booking.offeringId,
+          checkin: booking.checkin, checkout: booking.checkout,
+          guests: booking.guests, price: booking.price,
+          status: "cancelled", guestName: booking.name,
+          guestEmail: booking.email, notes: booking.notes
+        });
+      const index = state.bookings.findIndex((item) => item.id === saved.id);
+      if (index >= 0) state.bookings[index] = saved;
+      renderAll();
+      refreshSharedData().catch((error) => {
+        console.error("Booking was cancelled, but shared data could not be refreshed.", error);
+        showToast(`Booking cancelled, but refresh failed: ${error.message}`);
+      });
+      showToast("Booking cancelled and dates released.");
+      sendGuestBookingEmail(saved.id, "cancelled");
+    } catch (error) {
+      console.error("Could not cancel the admin booking.", error);
+      showToast(`Could not cancel booking: ${error.message}`);
+    }
+  }
+
+  async function simulateGcashPayment(bookingId) {
+    const booking = state.bookings.find((item) => item.id === bookingId);
+    if (!booking || booking.accountId !== (currentUser && currentUser.id) ||
+        booking.status !== "confirmed" || booking.paymentStatus !== "unpaid") return;
+    const confirmed = await requestConfirmation({
+      title: "Run the demo GCash step?",
+      message: `Record a simulated payment for ${money(booking.total)}? This is only a presentation demo: it will not open GCash, charge an account, or transfer money.`,
+      confirmLabel: "Simulate payment"
+    });
+    if (!confirmed) return;
+    try {
+      const saved = await GatherData.simulateGcashPayment(bookingId);
+      const index = state.bookings.findIndex((item) => item.id === saved.id);
+      if (index >= 0) state.bookings[index] = saved;
+      renderAll();
+      showToast("Demo GCash step complete. No money was transferred.");
+      sendGuestBookingEmail(saved.id, "demo_paid");
+    } catch (error) {
+      console.error("Could not complete the demo GCash step.", error);
+      showToast(`Demo payment could not be recorded: ${error.message}`);
     }
   }
 
@@ -1354,7 +2727,9 @@
   function closeModal() {
     elements.modal.classList.add("hidden");
     elements.modal.setAttribute("aria-hidden", "true");
-    $(".modal", elements.modal).classList.remove("auth-modal");
+    $(".modal", elements.modal).classList.remove("auth-modal", "checkout-modal");
+    $("#modal-sticky-footer").hidden = true;
+    $("#modal-sticky-footer").innerHTML = "";
     elements.modal.classList.remove("auth-backdrop");
     document.body.classList.remove("modal-open");
     if (propertyPickerMap) {
@@ -1403,10 +2778,10 @@
       maxBounds: philippinesBounds,
       maxBoundsViscosity: 1
     }).setView(center, hasLocation ? 12 : 5);
-    const tiles = window.L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+    const tiles = window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       minZoom: 5,
       maxZoom: 15,
-      attribution: 'Tiles &copy; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }).addTo(propertyPickerMap);
     tiles.on("tileerror", () => { message.textContent = "Map tiles could not load. Check your internet connection or enter coordinates above."; });
     propertyPickerMap.on("click", (event) => setPropertyPickerLocation(event.latlng.lat, event.latlng.lng));
@@ -1588,6 +2963,32 @@
     }
   }
 
+  async function removeHotelProperty(id) {
+    const offering = state.offerings.find((item) => item.propertyId === id);
+    if (!offering || !offering.property || !currentUser ||
+        (currentUser.role !== "admin" && offering.property.hostId !== currentUser.id)) return;
+    const activeBookings = state.bookings.filter((booking) =>
+      booking.offeringId === offering.id && ["pending", "confirmed"].includes(booking.status)
+    );
+    const confirmed = await requestConfirmation({
+      title: "Delete this property?",
+      message: activeBookings.length
+        ? `Delete “${offering.name}”? This will cancel ${activeBookings.length} active booking${activeBookings.length === 1 ? "" : "s"} and archive the property. Booking history will be preserved.`
+        : `Delete “${offering.name}” and archive it from public listings? Existing booking history will be preserved.`,
+      confirmLabel: "Delete property",
+      danger: true
+    });
+    if (!confirmed) return;
+    try {
+      await GatherData.deleteProperty(id);
+      await refreshSharedData();
+      showToast("Property archived; booking history is preserved.");
+    } catch (error) {
+      console.error("Could not delete the Gather property.", error);
+      showToast(`Could not delete property: ${error.message}`);
+    }
+  }
+
   async function cancelBooking(id) {
     const booking = state.bookings.find((item) => item.id === id);
     if (!booking || !currentUser || booking.accountId !== currentUser.id || booking.status === "cancelled") return;
@@ -1599,14 +3000,35 @@
     });
     if (!confirmed) return;
     try {
-      await GatherData.cancelBooking(id);
-      booking.status = "cancelled";
+      const saved = await GatherData.cancelBooking(id);
+      Object.assign(booking, saved);
+      availabilitySearchKey = "";
+      propertyAvailability.clear();
       renderAll();
       refreshSharedData().catch((refreshError) => {
         console.error("Reservation was cancelled, but shared data could not be refreshed.", refreshError);
         showToast(`Reservation cancelled, but refresh failed: ${refreshError.message}`);
       });
       showToast("Reservation cancelled. Those dates are available again.");
+      if (booking.propertyId) {
+        if (GatherEmailNotifications.isCancellationConfigured()) {
+          GatherEmailNotifications.sendCancellationNotice(booking).catch((emailError) => {
+            console.error("Could not send the guest cancellation notice.", emailError);
+            showToast("Booking cancelled, but the guest cancellation email could not be sent.");
+          });
+        } else {
+          sendGuestBookingEmail(booking.id, "cancelled");
+        }
+        const offering = state.offerings.find((item) => item.propertyId === booking.propertyId);
+        if (offering && !offering.property.isSample) {
+          GatherData.sendBookingUpdate(booking.id, "host_booking_cancelled").catch((emailError) => {
+            console.error("Could not send the host cancellation alert.", emailError);
+            showToast("Booking cancelled, but the host cancellation email could not be sent.");
+          });
+        }
+      } else {
+        sendGuestBookingEmail(booking.id, "cancelled");
+      }
     } catch (error) {
       console.error("Could not cancel the Gather booking request.", error);
       showToast(`Could not cancel booking request: ${error.message}`);
@@ -1617,6 +3039,7 @@
     renderCategories();
     renderOfferings();
     renderFeaturedOfferings();
+    renderRecentlyViewed();
     renderBookings();
     renderManager();
     if (activeTab === "place") {
@@ -1626,18 +3049,139 @@
     }
   }
 
-  searchForms.forEach((form) => {
-    form.addEventListener("submit", (event) => {
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (form.matches(".stay-search-form")) {
       event.preventDefault();
       searchTerm = $('[data-search-field="destination"]', form).value.trim();
       selectedCategory = "All stays";
       syncSearchForms();
-      renderCategories();
-      renderOfferings();
       navigate("search");
-    });
+      return;
+    }
+    if (form.id === "booking-reference-form") {
+      event.preventDefault();
+      bookingReferenceSearch = String(new FormData(form).get("reference") || "").trim().toUpperCase();
+      bookingFilter = "upcoming";
+      renderBookings();
+      return;
+    }
+    if (form.id === "profile-settings-form") {
+      event.preventDefault();
+      return saveProfileSettings(form);
+    }
+    if (form.id === "hotel-checkout-form") return submitHotelCheckout(event);
+    if (form.id === "hotel-property-form") {
+      event.preventDefault();
+      return saveHotelPropertyForm(form);
+    }
+    if (form.id === "hotel-room-form") {
+      event.preventDefault();
+      return saveHotelRoomForm(form);
+    }
+    if (form.id === "hotel-review-form") {
+      event.preventDefault();
+      const data = new FormData(form);
+      const error = $("#hotel-review-error");
+      const submit = $('button[type="submit"]', form);
+      submit.disabled = true;
+      error.classList.add("hidden");
+      try {
+        const booking = state.bookings.find((item) => item.id === form.dataset.bookingId);
+        if (!booking || booking.accountId !== currentUser.id || booking.status !== "confirmed" || booking.checkout >= today) {
+          throw new Error("This review is not eligible for submission.");
+        }
+        await GatherData.createReview({
+          bookingId: booking.id, propertyId: booking.propertyId, userId: currentUser.id,
+          reviewerName: currentUser.name,
+          rating: Number(data.get("rating")), cleanliness: Number(data.get("cleanliness")),
+          location: Number(data.get("location")), value: Number(data.get("value")),
+          service: Number(data.get("service")), comment: String(data.get("comment")).trim()
+        });
+        closeModal();
+        showToast("Review submitted for moderation.");
+      } catch (caught) {
+        error.textContent = caught.message;
+        error.classList.remove("hidden");
+        submit.disabled = false;
+      }
+    }
   });
-  $("#welcome-dismiss").addEventListener("click", dismissWelcomeGate);
+
+  document.addEventListener("input", (event) => {
+    if (event.target.closest("#hotel-checkout-form")) updateHotelReceipt(event.target.form);
+    if (event.target.id === "admin-property-search" && currentUser && currentUser.role === "admin") {
+      adminPropertySearch = event.target.value.trim();
+      adminPropertyPage = 1;
+      renderPropertyTable(state.offerings, true);
+    }
+    if (event.target.id === "admin-booking-search" && currentUser && currentUser.role === "admin") {
+      adminBookingSearch = event.target.value.trim();
+      renderManagerBookings(state.offerings, true);
+    }
+  });
+  document.addEventListener("change", (event) => {
+    const form = event.target.closest("#hotel-checkout-form");
+    if (form) {
+      const paymentMethod = form.querySelector('input[name="paymentMethod"]:checked');
+      const walletField = $("#wallet-reference-label");
+      const walletInput = form.elements.paymentReference;
+      const isWallet = paymentMethod && ["gcash", "maya"].includes(paymentMethod.value);
+      walletField.hidden = !isWallet;
+      walletInput.required = Boolean(isWallet);
+      updateHotelReceipt(form);
+    }
+    if (event.target.id === "admin-property-type" && currentUser && currentUser.role === "admin") {
+      adminPropertyType = event.target.value;
+      adminPropertyPage = 1;
+      renderPropertyTable(state.offerings, true);
+    }
+    if (event.target.id === "region-filter") {
+      selectedRegion = event.target.value;
+      renderOfferings();
+    }
+    if (event.target.matches("[data-amenity-filter]")) {
+      if (event.target.checked) selectedAmenities.add(event.target.value);
+      else selectedAmenities.delete(event.target.value);
+      renderOfferings();
+    }
+    if (event.target.matches("[data-payment-filter]")) {
+      if (event.target.checked) selectedPaymentMethods.add(event.target.value);
+      else selectedPaymentMethods.delete(event.target.value);
+      renderOfferings();
+    }
+  });
+
+  $$(".welcome-check-row .welcome-check-input").forEach((input) => {
+    input.addEventListener("change", syncWelcomeChecklist);
+  });
+  $("#welcome-acknowledge-all").addEventListener("change", (event) => {
+    $$(".welcome-check-row .welcome-check-input").forEach((input) => {
+      input.checked = event.currentTarget.checked;
+    });
+    syncWelcomeChecklist();
+  });
+  $("#welcome-dismiss").addEventListener("click", () => {
+    if (!$("#welcome-dismiss").disabled) dismissWelcomeGate();
+  });
+  $("#theme-toggle").addEventListener("click", () => {
+    const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    savedThemePreference = nextTheme;
+    applyTheme(nextTheme);
+    try {
+      window.localStorage.setItem(themeStorageKey, nextTheme);
+    } catch (error) {
+      console.warn("Could not save the Gather theme preference.", error);
+      showToast("Theme changed, but this browser could not save your preference.");
+    }
+  });
+  document.addEventListener("error", (event) => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.classList.contains("booking-photo") ||
+        image.dataset.fallbackApplied) return;
+    image.dataset.fallbackApplied = "true";
+    image.src = "assets/stays/two-seasons-coron-island.jpg";
+  }, true);
   function setTripChatOpen(isOpen) {
     const panel = $("#trip-chat-panel");
     const launcher = $("#floating-chat-launcher");
@@ -1678,9 +3222,30 @@
     $("#max-price-label").textContent = money(maxPrice);
     renderOfferings();
   });
-  $("#min-rating-filter").addEventListener("change", (event) => {
-    minRating = Number(event.target.value);
+  $("#rating-filters").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-rating-filter]");
+    if (!button) return;
+    minRating = Number(button.dataset.ratingFilter);
+    $$("#rating-filters [data-rating-filter]").forEach((option) => {
+      const selected = option === button;
+      option.classList.toggle("selected", selected);
+      option.setAttribute("aria-pressed", String(selected));
+    });
     renderOfferings();
+  });
+  $("#saved-only-filter").addEventListener("change", (event) => {
+    savedOnly = event.currentTarget.checked;
+    renderOfferings();
+  });
+  const stayFilterSidebar = $(".stay-filter-sidebar");
+  $$(".stay-filter-sidebar .filter-disclosure").forEach((disclosure) => {
+    disclosure.addEventListener("toggle", () => {
+      if (!disclosure.open || !document.body.classList.contains("stays-view-active")) return;
+      window.requestAnimationFrame(() => {
+        const overflow = disclosure.getBoundingClientRect().bottom - stayFilterSidebar.getBoundingClientRect().bottom;
+        if (overflow > 0) stayFilterSidebar.scrollTop += overflow;
+      });
+    });
   });
   function setMapExpanded(expanded) {
     const layout = $("#stay-results-layout");
@@ -1704,13 +3269,13 @@
       if (popup) popup.options.autoPan = expanded;
     });
     expandButton.setAttribute("aria-expanded", String(expanded));
-    expandButton.innerHTML = expanded ? "Close map <span aria-hidden=\"true\">×</span>" : "Show on map";
-    $("#map-heading-kicker").textContent = expanded ? "INTERACTIVE MAP" : "MAP PREVIEW";
-    $("#stay-map-title").textContent = expanded ? "Stays near your search" : "Explore the area";
+    expandButton.setAttribute("aria-label", expanded ? "Close map" : "Expand map");
+    expandButton.innerHTML = expanded ? "Close map <span aria-hidden=\"true\">×</span>" : "<svg class=\"map-eye-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z\"></path><circle cx=\"12\" cy=\"12\" r=\"3\"></circle></svg><span>Expand map</span>";
+    $("#map-heading-kicker").textContent = expanded ? "INTERACTIVE MAP" : resultsViewMode === "map" ? "RESULTS MAP" : "MAP PREVIEW";
+    $("#stay-map-title").textContent = "Stays near your search";
     window.setTimeout(() => {
       if (stayMap) {
         stayMap.invalidateSize({ pan: false });
-        fitCountryBounds();
       }
     }, 250);
   }
@@ -1723,21 +3288,41 @@
       $("#expand-map").focus();
     }
   });
-  $("#clear-filters").addEventListener("click", () => {
+  function resetSidebarFilters() {
     $("#max-price-filter").value = "50000";
     $("#max-price-label").textContent = money(50000);
-    $("#min-rating-filter").value = "0";
     maxPrice = 50000;
     minRating = 0;
+    selectedCategory = "All stays";
+    savedOnly = false;
+    selectedRegion = "";
+    selectedAmenities.clear();
+    selectedPaymentMethods.clear();
+    $("#region-filter").value = "";
+    $("#saved-only-filter").checked = false;
+    $$("#rating-filters [data-rating-filter]").forEach((option) => {
+      const selected = option.dataset.ratingFilter === "0";
+      option.classList.toggle("selected", selected);
+      option.setAttribute("aria-pressed", String(selected));
+    });
+    $$("[data-amenity-filter], [data-payment-filter]").forEach((input) => { input.checked = false; });
+  }
+  $("#reset-stay-filters").addEventListener("click", () => {
+    resetSidebarFilters();
+    renderCategories();
+    renderOfferings();
+  });
+  $("#clear-filters").addEventListener("click", () => {
+    resetSidebarFilters();
     searchTerm = "";
     searchAdults = 2;
     searchChildren = 0;
     searchRooms = 1;
     searchGuests = searchAdults + searchChildren;
-    selectedCategory = "All stays";
     syncSearchForms();
     renderCategories();
     renderOfferings();
+    replaceSearchParams();
   });
   $$(".destination-card").forEach((card) => card.addEventListener("click", () => {
     searchTerm = card.dataset.destination;
@@ -1745,6 +3330,125 @@
     navigate("search");
   }));
   document.addEventListener("click", async (event) => {
+    const showAmenities = event.target.closest("[data-show-all-amenities]");
+    if (showAmenities) {
+      const property = state.offerings.find((offering) => offering.propertyId === showAmenities.dataset.showAllAmenities)?.property;
+      if (!property) return;
+      elements.modal.classList.remove("auth-backdrop", "auth-modal");
+      elements.modalContent.innerHTML = `<div class="modal-heading"><span class="modal-kicker">PROPERTY DETAILS</span><h2 id="modal-title">All <em>amenities.</em></h2><p>${escapeHtml(property.name)}</p></div><ul class="hotel-amenity-grid hotel-amenity-modal-list">${(property.amenities || []).filter(Boolean).map((amenity) => `<li><span aria-hidden="true">✓</span>${escapeHtml(amenity)}</li>`).join("")}</ul><button type="button" class="button button-outline" data-close-modal>Close</button>`;
+      elements.modal.classList.remove("hidden");
+      elements.modal.setAttribute("aria-hidden", "false");
+      document.body.classList.add("modal-open");
+      return;
+    }
+    const promoCopy = event.target.closest("[data-copy-promo]");
+    if (promoCopy) {
+      const code = promoCopy.dataset.copyPromo;
+      try {
+        if (await copyPromoCode(code)) showToast(`${code} copied. Add it at checkout.`);
+        else {
+          selectPromoText(promoCopy);
+          showToast(`Copy is blocked here. ${code} is selected; press Ctrl+C.`);
+        }
+      } catch (error) {
+        console.error("Could not copy the Gather promo code.", error);
+        selectPromoText(promoCopy);
+        showToast(`Copy is blocked here. ${code} is selected; press Ctrl+C.`);
+      }
+      return;
+    }
+    const bookingTab = event.target.closest("[data-booking-filter]");
+    if (bookingTab) {
+      bookingFilter = bookingTab.dataset.bookingFilter;
+      if (bookingFilter !== "wishlist") bookingReferenceSearch = "";
+      renderBookings();
+      return;
+    }
+    if (event.target.closest("#clear-booking-reference")) {
+      bookingReferenceSearch = "";
+      renderBookings();
+      return;
+    }
+    const adminBookingTab = event.target.closest("[data-admin-booking-filter]");
+    const adminTab = event.target.closest("[data-admin-tab]");
+    if (adminTab && currentUser && currentUser.role === "admin") {
+      adminActiveTab = adminTab.dataset.adminTab;
+      $$("[data-admin-tab]").forEach((button) => {
+        const selected = button === adminTab;
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-selected", String(selected));
+      });
+      $("#admin-properties-panel").hidden = adminActiveTab !== "properties";
+      $("#admin-bookings-panel").hidden = adminActiveTab !== "bookings";
+      return;
+    }
+    if (adminBookingTab) {
+      adminBookingFilter = adminBookingTab.dataset.adminBookingFilter;
+      $$("[data-admin-booking-filter]").forEach((button) => {
+        const selected = button === adminBookingTab;
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-selected", String(selected));
+      });
+      renderManagerBookings(state.offerings, true);
+      return;
+    }
+    const destinationPill = event.target.closest("[data-destination]");
+    if (destinationPill && !destinationPill.classList.contains("destination-card")) {
+      searchTerm = destinationPill.dataset.destination;
+      selectedCategory = "All stays";
+      syncSearchForms();
+      navigate("search");
+      return;
+    }
+    const selectRoomButton = event.target.closest("[data-select-room]");
+    if (selectRoomButton) return selectHotelRoom(selectRoomButton.dataset.propertyId, selectRoomButton.dataset.selectRoom);
+    const roomButton = event.target.closest("[data-book-room]");
+    if (roomButton) {
+      return openHotelCheckout(roomButton.dataset.propertyId, roomButton.dataset.bookRoom);
+    }
+    const viewVoucher = event.target.closest("[data-view-voucher]");
+    if (viewVoucher) {
+      voucherBookingId = viewVoucher.dataset.viewVoucher;
+      return navigate("voucher");
+    }
+    const reviewButton = event.target.closest("[data-write-review]");
+    if (reviewButton) return openReviewForm(reviewButton.dataset.writeReview);
+    const galleryImage = event.target.closest("[data-gallery-index]");
+    if (galleryImage) return showLightbox(Number(galleryImage.dataset.galleryIndex));
+    if (event.target.closest(".lightbox-close") || event.target === $("#property-lightbox")) {
+      closeLightbox();
+      return;
+    }
+    if (event.target.closest(".lightbox-prev")) return showLightbox(lightboxIndex - 1);
+    if (event.target.closest(".lightbox-next")) return showLightbox(lightboxIndex + 1);
+    if (event.target.closest("[data-print-voucher]")) {
+      window.print();
+      return;
+    }
+    if (event.target.closest("#add-hotel-property")) return openHotelPropertyForm();
+    const manageRooms = event.target.closest("[data-manage-rooms]");
+    if (manageRooms) return openHotelInventoryManager(manageRooms.dataset.manageRooms, manageRooms.dataset.offeringId);
+    const propertyPage = event.target.closest("[data-admin-property-page]");
+    if (propertyPage && currentUser && currentUser.role === "admin") {
+      adminPropertyPage += propertyPage.dataset.adminPropertyPage === "next" ? 1 : -1;
+      renderPropertyTable(state.offerings, true);
+      return;
+    }
+    const editHotel = event.target.closest("[data-edit-hotel]");
+    if (editHotel) {
+      const property = state.offerings.find((item) => item.propertyId === editHotel.dataset.editHotel);
+      if (property && (currentUser.role === "admin" || property.ownerId === currentUser.id)) return openHotelPropertyForm(property.property);
+      return;
+    }
+    const addRoom = event.target.closest("[data-add-room]");
+    if (addRoom) return openHotelRoomForm(addRoom.dataset.addRoom);
+    const editRoom = event.target.closest("[data-edit-room]");
+    if (editRoom) {
+      const property = state.offerings.find((item) => item.propertyId === editRoom.dataset.propertyId);
+      const room = property && property.property.rooms.find((item) => item.id === editRoom.dataset.editRoom);
+      if (property && room && (currentUser.role === "admin" || property.ownerId === currentUser.id)) return openHotelRoomForm(property.propertyId, room);
+      return;
+    }
     if (!event.target.closest("[data-date-range-control]")) {
       $$(".date-picker-popover:not([hidden])").forEach((popover) => closeDatePicker(popover, false, false));
     }
@@ -1823,11 +3527,13 @@
       else if (key === "rooms") searchRooms = Math.max(1, Math.min(8, searchRooms + step));
       searchGuests = searchAdults + searchChildren;
       syncSearchForms();
+      replaceSearchParams();
       if (activeTab === "place") {
         const offering = state.offerings.find((item) => item.id === selectedOfferingId);
         const form = $("#place-availability-form");
         if (offering && form) updatePlaceAvailability(offering, searchCheckin, searchCheckout, searchGuests);
       }
+      if (activeTab === "search") renderOfferings();
       return;
     }
     const occupancyDone = event.target.closest("[data-occupancy-done]");
@@ -1843,6 +3549,7 @@
       closeConfirmation(false);
       return;
     }
+    if (event.target.closest("#profile-enable-host-access")) return activateHostAccount();
     if (event.target.closest("#account-button")) {
       if (!currentUser) {
         openAuthModal("signin", "guest", null);
@@ -1856,6 +3563,8 @@
     const accountAction = event.target.closest("[data-account-action]");
     if (accountAction) {
       const action = accountAction.dataset.accountAction;
+      $("#account-dropdown").classList.add("hidden");
+      $("#account-button").setAttribute("aria-expanded", "false");
       if (action === "signout") {
         try { await confirmAndEndSession(); }
         catch (error) {
@@ -1863,7 +3572,13 @@
           showToast(`Could not sign out: ${error.message}`);
         }
       }
-      else navigate(action);
+      else if (action === "profile") openProfileSettings();
+      else if (action === "wishlist") {
+        bookingFilter = "wishlist";
+        bookingReferenceSearch = "";
+        navigate("bookings");
+        renderBookings();
+      } else navigate(action);
       return;
     }
     const authMode = event.target.closest("[data-auth-mode]");
@@ -1901,6 +3616,12 @@
     const offering = event.target.closest("[data-open-offering]");
     if (offering) {
       selectedOfferingId = offering.dataset.openOffering;
+      if (!state.offerings.some((item) => item.id === selectedOfferingId) && offering.dataset.fallbackDestination) {
+        searchTerm = offering.dataset.fallbackDestination;
+        selectedCategory = "All stays";
+        syncSearchForms();
+        return navigate("search");
+      }
       return navigate("place");
     }
     const favorite = event.target.closest("[data-favorite]");
@@ -1912,17 +3633,45 @@
       }
       const active = !state.favorites.includes(favorite.dataset.favorite);
       const offeringId = favorite.dataset.favorite;
+      const offeringRecord = state.offerings.find((item) => item.id === offeringId);
+      if (!offeringRecord) return;
+      const previousFavorites = [...state.favorites];
+      state.favorites.splice(0, state.favorites.length, ...(
+        active
+          ? [...new Set([...state.favorites, offeringId])]
+          : state.favorites.filter((id) => id !== offeringId)
+      ));
+      const updateFavoriteButtons = () => {
+        $$("[data-favorite]").filter((button) => button.dataset.favorite === offeringId).forEach((button) => {
+          const saved = state.favorites.includes(offeringId);
+          button.classList.toggle("saved", saved);
+          button.textContent = saved ? "♥" : "♡";
+          button.setAttribute("aria-pressed", String(saved));
+          button.setAttribute("aria-label", `${saved ? "Remove" : "Save"} ${offeringRecord.name} ${saved ? "from" : "to"} favorites`);
+          button.disabled = true;
+        });
+      };
+      const finishFavoriteButtons = () => {
+        $$("[data-favorite]").filter((button) => button.dataset.favorite === offeringId).forEach((button) => {
+          button.disabled = false;
+        });
+      };
+      updateFavoriteButtons();
+      renderCategories();
+      if (activeTab === "search" && savedOnly) renderOfferings();
+      renderBookings();
       try {
-        await GatherData.setFavorite(currentUser.id, offeringId, active);
-        if (active) state.favorites.push(offeringId);
-        else state.favorites.splice(state.favorites.indexOf(offeringId), 1);
-        if (activeTab === "search" && selectedCategory === "Favorites") renderOfferings();
-        favorite.classList.toggle("saved", active);
-        favorite.textContent = active ? "♥" : "♡";
-        favorite.setAttribute("aria-pressed", String(active));
-        favorite.setAttribute("aria-label", `${active ? "Remove" : "Save"} ${state.offerings.find((item) => item.id === offeringId).name} ${active ? "from" : "to"} favorites`);
+        if (offeringRecord && offeringRecord.propertyId) await GatherData.setWishlist(currentUser.id, offeringRecord.propertyId, active);
+        else await GatherData.setFavorite(currentUser.id, offeringId, active);
+        finishFavoriteButtons();
         showToast(active ? "Saved to your Gather favorites." : "Removed from your favorites.");
       } catch (error) {
+        state.favorites.splice(0, state.favorites.length, ...previousFavorites);
+        updateFavoriteButtons();
+        finishFavoriteButtons();
+        renderCategories();
+        if (activeTab === "search" && savedOnly) renderOfferings();
+        renderBookings();
         console.error("Could not update Gather favorites.", error);
         showToast(`Could not update favorite: ${error.message}`);
       }
@@ -1930,6 +3679,12 @@
     }
     const cancel = event.target.closest("[data-cancel-booking]");
     if (cancel) return cancelBooking(cancel.dataset.cancelBooking);
+    const decision = event.target.closest("[data-booking-decision]");
+    if (decision) return decideBooking(decision.dataset.bookingId, decision.dataset.bookingDecision);
+    const adminStatus = event.target.closest("[data-admin-booking-status]");
+    if (adminStatus && adminStatus.dataset.adminBookingStatus === "cancelled") return cancelAdminBooking(adminStatus.dataset.bookingId);
+    const demoGcash = event.target.closest("[data-demo-gcash]");
+    if (demoGcash) return simulateGcashPayment(demoGcash.dataset.demoGcash);
     const edit = event.target.closest("[data-edit-offering]");
     if (edit) {
       const offeringToEdit = state.offerings.find((item) => item.id === edit.dataset.editOffering);
@@ -1939,9 +3694,11 @@
     }
     const editBooking = event.target.closest("[data-edit-booking]");
     if (editBooking) return openAdminBookingForm(editBooking.dataset.editBooking);
+    const removeProperty = event.target.closest("[data-delete-property]");
+    if (removeProperty) return removeHotelProperty(removeProperty.dataset.deleteProperty);
     const remove = event.target.closest("[data-delete-offering]");
     if (remove) return removeOffering(remove.dataset.deleteOffering);
-    if (event.target.closest("#add-offering-button")) return openOfferingForm();
+    if (event.target.closest("#add-offering-button, #add-offering-inline")) return openOfferingForm();
     if (event.target.closest("[data-close-modal]") || event.target === elements.modal) closeModal();
     if (!event.target.closest(".account-dropdown")) {
       $("#account-dropdown").classList.add("hidden");
@@ -1964,8 +3721,17 @@
       }
       return;
     }
+    if (route.startsWith("voucher/")) {
+      try { voucherBookingId = decodeURIComponent(route.slice("voucher/".length)); }
+      catch (error) {
+        console.warn("Could not read the voucher route.", error);
+        voucherBookingId = null;
+      }
+      navigate("voucher", false);
+      return;
+    }
     const target = route === "browse" ? "home" : route;
-    if (target && ["home", "search", "bookings", "manage"].includes(target) && target !== activeTab) {
+    if (target && ["home", "search", "bookings", "manage", "voucher"].includes(target) && target !== activeTab) {
       navigate(target, false);
     }
   });
@@ -1978,6 +3744,18 @@
     const openOccupancyPopover = $(".occupancy-popover:not([hidden])");
     if (event.key === "Escape" && openOccupancyPopover) {
       closeOccupancyPopover(openOccupancyPopover, true);
+      return;
+    }
+    if (event.key === "Escape" && !$("#property-lightbox").classList.contains("hidden")) {
+      closeLightbox();
+      return;
+    }
+    if (!$("#property-lightbox").classList.contains("hidden") && event.key === "ArrowRight") {
+      showLightbox(lightboxIndex + 1);
+      return;
+    }
+    if (!$("#property-lightbox").classList.contains("hidden") && event.key === "ArrowLeft") {
+      showLightbox(lightboxIndex - 1);
       return;
     }
     if (pendingConfirmation) {
@@ -2006,6 +3784,7 @@
     currentUser = account;
     window.dispatchEvent(new CustomEvent("gather-auth-changed"));
     renderAccountButton();
+    watchBookingUpdates();
     refreshSharedData().catch((error) => {
       console.error("Could not refresh shared Gather data after an account change.", error);
       showToast(`Could not load shared Gather data: ${error.message}`);
@@ -2015,6 +3794,7 @@
     try {
       currentUser = await GatherData.getCurrentProfile();
       renderAccountButton();
+      watchBookingUpdates();
       await refreshSharedData();
     } catch (error) {
       sharedServiceError = error.message;
@@ -2033,9 +3813,14 @@
       catch (error) {
         console.warn("Could not read the place route.", error);
       }
+    } else if (hashRoute.startsWith("voucher/")) {
+      try { voucherBookingId = decodeURIComponent(hashRoute.slice("voucher/".length)); }
+      catch (error) {
+        console.warn("Could not read the voucher route.", error);
+      }
     }
-    const initialRoute = hashRoute === "browse" ? "home" : hashRoute.startsWith("place/") ? "place" : hashRoute;
-    if (["home", "search", "bookings", "manage", "place"].includes(initialRoute) && initialRoute !== "home") {
+    const initialRoute = hashRoute === "browse" ? "home" : hashRoute.startsWith("place/") ? "place" : hashRoute.startsWith("voucher/") ? "voucher" : hashRoute;
+    if (["home", "search", "bookings", "manage", "place", "voucher"].includes(initialRoute) && initialRoute !== "home") {
       navigate(initialRoute, false);
     } else {
       navigate("home", false);
